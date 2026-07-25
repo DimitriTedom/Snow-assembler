@@ -529,14 +529,27 @@ export function AssemblerWorkspace() {
           </div>
 
           {showProgress ? (
-            <div className="space-y-1">
-              <div className="h-2 overflow-hidden rounded-full bg-black/30">
+            <div className="space-y-2 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-amber-200">
+                  {job?.message || "Rendering Video Clips..."}
+                </span>
+                <span className="font-bold text-amber-400 bg-amber-500/20 border border-amber-500/30 px-2.5 py-0.5 rounded-md text-sm">
+                  {Math.round(progressPercent)}% Complete
+                </span>
+              </div>
+              <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-950 border border-amber-500/30 p-0.5 shadow-inner">
                 <div
-                  className="h-full rounded-full bg-amber-400 transition-all duration-500"
-                  style={{ width: `${Math.min(100, progressPercent)}%` }}
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 transition-all duration-300 shadow-[0_0_12px_rgba(245,158,11,0.6)]"
+                  style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
                 />
               </div>
-              <p className="text-xs text-amber-200/80">{Math.round(progressPercent)}% complete</p>
+              {job?.totalScenes ? (
+                <div className="flex items-center justify-between text-[11px] text-amber-200/70">
+                  <span>Scene {job.currentScene || 0} of {job.totalScenes}</span>
+                  <span>{Math.round(progressPercent)}%</span>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

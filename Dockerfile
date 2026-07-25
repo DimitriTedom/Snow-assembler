@@ -5,13 +5,11 @@ FROM node:20-alpine AS deps
 RUN apk add --no-cache libc6-compat openssl
 WORKDIR /app
 
-# Copy package files
+# Copy package files, scripts, and prisma schema
 COPY package.json package-lock.json* ./
-RUN npm ci
-
-# Generate Prisma Client
+COPY scripts ./scripts
 COPY prisma ./prisma/
-RUN npx prisma generate
+RUN npm install
 
 # ===================================
 # STAGE 2: Builder
