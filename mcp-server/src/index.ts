@@ -139,6 +139,20 @@ const projectSchema = z
       .boolean()
       .default(false)
       .describe("Add cinema bars on top and bottom of every scene"),
+    b_roll: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Insert a picture-in-picture corner frame from leftover/b-roll images in some scenes",
+      ),
+    b_roll_images_dir: z
+      .string()
+      .optional()
+      .describe("Folder with b-roll images; defaults to a b_roll subfolder, then unused images"),
+    overlay_text: z
+      .boolean()
+      .default(false)
+      .describe("Fade each scene's label in as a lower-third title"),
     transition: z
       .enum(["none", "crossfade", "fade_black", "wipe_left", "slide_left", "auto"])
       .default("none")
@@ -190,6 +204,9 @@ server.registerTool(
       cut_ahead_max: input.cut_ahead_max,
       grade: input.grade,
       letterbox: input.letterbox,
+      b_roll: input.b_roll,
+      b_roll_images_dir: input.b_roll_images_dir,
+      overlay_text: input.overlay_text,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,
@@ -254,6 +271,9 @@ server.registerTool(
       cut_ahead_max: input.cut_ahead_max,
       grade: input.grade,
       letterbox: input.letterbox,
+      b_roll: input.b_roll,
+      b_roll_images_dir: input.b_roll_images_dir,
+      overlay_text: input.overlay_text,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,

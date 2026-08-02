@@ -130,6 +130,37 @@ def host_path(container_path: str) -> Path:
     return HOST_ROOT / container_path.removeprefix("/data/projects/")
 
 
+def container_path(host: Path) -> str:
+    return "/data/projects/" + host.relative_to(HOST_ROOT).as_posix()
+
+
+def build_overlay_project(tmp: Path) -> Path:
+    """3-scene project with a b_roll/ folder and labelled scenes."""
+    project = tmp / "overlay_project"
+    project.mkdir(parents=True, exist_ok=True)
+    images = project / "images"
+    images.mkdir(parents=True, exist_ok=True)
+    b_roll = project / "b_roll"
+    b_roll.mkdir(parents=True, exist_ok=True)
+
+    (project / "scenes.json").write_text(json.dumps({
+        "timeline": [
+            {"start_time": "00:00", "end_time": "00:02", "narration": "Scene one", "image_prompt": "t"},
+            {"start_time": "00:02", "end_time": "00:04", "narration": "Scene two", "image_prompt": "t"},
+            {"start_time": "00:04", "end_time": "00:06", "narration": "Scene three", "image_prompt": "t"},
+        ]
+    }), encoding="utf-8")
+
+    source = (FIXTURES / "images" / "0000_test.png")
+    for index in range(1, 4):
+        (images / f"SCENE_0{index}.png").write_bytes(source.read_bytes())
+    for name in ("b1.png", "b2.png"):
+        (b_roll / name).write_bytes(source.read_bytes())
+
+    (project / "narration.wav").write_bytes((FIXTURES / "narration.wav").read_bytes())
+    return project
+
+
 def main() -> int:
     # 1. presets
     presets = get_json("/presets")["presets"]
@@ -239,6 +270,48 @@ def main() -> int:
         check("letterbox frame is 25% taller",
               (width, height) == (1280, 900), f"{width}x{height}")
 
+    # 3c. b-roll PiP + lower-third titles through the jobs API
+    overlay_project = build_overlay_project(TMP)
+    overlay_payload = {
+        "project_dir": container_path(overlay_project),
+        "media_type": "images",
+        "image_naming": "sequential",
+        "width": 1280,
+        "height": 720,
+        "fps": 24,
+        "motion": "none",
+        "transition": "none",
+        "seed": 1,
+        "narration_probe": False,
+        "retime": False,
+        "quality": "draft",
+        "b_roll": True,
+        "b_roll_images_dir": container_path(overlay_project / "b_roll"),
+        "overlay_text": True,
+        "output_filename": "e2e_overlay.mp4",
+    }
+    started = post_json("/assemble/jobs", overlay_payload)
+    overlay_job = poll_job(started["jobId"])
+    check("overlay job completed", overlay_job["status"] == "completed",
+          overlay_job.get("error") or overlay_job.get("message"))
+    overlay_result = overlay_job.get("result") or {}
+    b_roll_profiles = overlay_result.get("bRollProfiles")
+    text_overlays = overlay_result.get("textOverlays")
+    check("bRollProfiles picked the interior scene",
+          b_roll_profiles is not None
+          and b_roll_profiles[0] is None and b_roll_profiles[2] is None
+          and b_roll_profiles[1] is not None,
+          json.dumps(b_roll_profiles))
+    check("textOverlays cover every labelled scene",
+          text_overlays is not None and all(item is not None for item in text_overlays),
+          json.dumps(text_overlays))
+    if overlay_result.get("outputPath"):
+        overlay_path = host_path(overlay_result["outputPath"])
+        overlay_codecs = ffprobe_codecs(overlay_path)
+        check("overlay output codecs h264+aac",
+              overlay_codecs.get("video") == "h264" and overlay_codecs.get("audio") == "aac",
+              str(overlay_codecs))
+
     # 4. upload endpoint (multipart) exercises Form fields incl. narration_probe/retime
     boundary = "----snow-e2e-" + uuid.uuid4().hex
     parts: list[bytes] = []
@@ -263,11 +336,14 @@ def main() -> int:
     add_field("seed", "7")
     add_field("narration_probe", "true")
     add_field("retime", "true")
+    add_field("b_roll", "true")
+    add_field("overlay_text", "true")
     add_field("output_filename", "upload_e2e.mp4")
     add_file("scenes_json", "scenes.json", "application/json", (FIXTURES / "scenes.json").read_bytes())
     add_file("narration", "narration.wav", "audio/wav", (FIXTURES / "narration.wav").read_bytes())
     add_file("images", "0000_test.png", "image/png", (FIXTURES / "images" / "0000_test.png").read_bytes())
     add_file("images", "0002_test.png", "image/png", (FIXTURES / "images" / "0002_test.png").read_bytes())
+    add_file("b_roll_images", "b1.png", "image/png", (FIXTURES / "images" / "0000_test.png").read_bytes())
     body = b"".join(parts) + f"--{boundary}--\r\n".encode()
 
     request = urllib.request.Request(
@@ -287,6 +363,12 @@ def main() -> int:
               str(headers.get("x-snow-scene-count")))
         check("upload sets X-Snow-Total-Duration", headers.get("x-snow-total-duration") == "5.0",
               str(headers.get("x-snow-total-duration")))
+        check("upload b-roll count is 0 on a 2-scene timeline",
+              headers.get("x-snow-b-roll-count") == "0",
+              str(headers.get("x-snow-b-roll-count")))
+        check("upload text-overlay count matches scenes",
+              headers.get("x-snow-text-overlay-count") == "2",
+              str(headers.get("x-snow-text-overlay-count")))
         upload_codecs = ffprobe_codecs(upload_out)
         check("upload output codecs h264+aac",
               upload_codecs.get("video") == "h264" and upload_codecs.get("audio") == "aac",

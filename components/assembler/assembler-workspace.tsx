@@ -98,6 +98,8 @@ function createSettingsForWorkflow(workflow: WorkflowMode): ProjectAssemblySetti
       cutAheadMax: 0.35,
       grade: 0.0,
       letterbox: false,
+      bRoll: false,
+      overlayText: false,
       transition: "none",
       transitionDuration: 0.4,
       quality: "standard",
@@ -136,6 +138,7 @@ export function AssemblerWorkspace() {
   const [scenesJson, setScenesJson] = useState<File | null>(null);
   const [narration, setNarration] = useState<File | null>(null);
   const [images, setImages] = useState<File[]>([]);
+  const [bRollImages, setBRollImages] = useState<File[]>([]);
 
   const isVideoWorkflow = settings.mediaType === "videos";
   const assetLabel = isVideoWorkflow ? "Clip" : "Image";
@@ -358,6 +361,8 @@ export function AssemblerWorkspace() {
       formData.append("cut_ahead_max", String(settings.cutAheadMax));
       formData.append("grade", String(settings.grade));
       formData.append("letterbox", String(settings.letterbox));
+      formData.append("b_roll", String(settings.bRoll));
+      formData.append("overlay_text", String(settings.overlayText));
       if (settings.seed !== undefined) {
         formData.append("seed", String(settings.seed));
       }
@@ -367,6 +372,7 @@ export function AssemblerWorkspace() {
       formData.append("export_captions", String(settings.exportCaptions));
       formData.append("output_filename", normalizeOutputFilename(settings.outputFilename));
       images.forEach((file) => formData.append("images", file, file.name));
+      bRollImages.forEach((file) => formData.append("b_roll_images", file, file.name));
 
       const response = await postAssemblerUpload("assemble", formData, abortController.signal);
 
@@ -741,6 +747,27 @@ export function AssemblerWorkspace() {
                   <p className="text-xs text-muted-foreground">{images.length} images selected</p>
                 ) : null}
               </div>
+              {settings.bRoll && !isVideoWorkflow ? (
+                <div className="space-y-2">
+                  <Label htmlFor="bRollImages">B-roll images (optional)</Label>
+                  <Input
+                    id="bRollImages"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(event) => setBRollImages(Array.from(event.target.files ?? []))}
+                  />
+                  {bRollImages.length > 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {bRollImages.length} b-roll images selected
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Leave empty to use images that did not match any scene.
+                    </p>
+                  )}
+                </div>
+              ) : null}
             </div>
           )}
 
@@ -979,6 +1006,54 @@ export function AssemblerWorkspace() {
                 </Label>
                 <p className="text-xs text-muted-foreground">
                   Add cinema bars on top and bottom of every scene.
+                </p>
+              </div>
+            </div>
+            {!isVideoWorkflow ? (
+              <div className="flex items-start gap-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+                <input
+                  id="bRoll"
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-input"
+                  checked={settings.bRoll}
+                  onChange={(event) =>
+                    setSettings((current) => ({
+                      ...current,
+                      bRoll: event.target.checked,
+                      presetId: undefined,
+                    }))
+                  }
+                />
+                <div className="space-y-1">
+                  <Label htmlFor="bRoll" className="font-normal">
+                    B-roll picture-in-picture
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Insert a small corner frame from leftover images in a few scenes.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+            <div className="flex items-start gap-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+              <input
+                id="overlayText"
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-input"
+                checked={settings.overlayText}
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    overlayText: event.target.checked,
+                    presetId: undefined,
+                  }))
+                }
+              />
+              <div className="space-y-1">
+                <Label htmlFor="overlayText" className="font-normal">
+                  Lower-third titles
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Fade in each scene's label as a caption near the bottom.
                 </p>
               </div>
             </div>

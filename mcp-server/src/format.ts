@@ -36,6 +36,8 @@ export function summarizeAssembly(
     totalDuration: number;
     outputPath: string;
     cutAheadOffsets?: number[] | null;
+    bRollProfiles?: Array<{ scene: number; image: string } | null> | null;
+    textOverlays?: Array<{ scene: number; text: string } | null> | null;
   },
   projectDir: string,
 ): string {
@@ -52,6 +54,20 @@ export function summarizeAssembly(
     .filter((entry): entry is string => Boolean(entry));
   if (leads.length > 0) {
     lines.push(`- L-cuts: **${leads.join(", ")}**`);
+  }
+
+  const bRollCount = (result.bRollProfiles ?? []).filter(
+    (entry): entry is { scene: number; image: string } => entry !== null,
+  ).length;
+  if (bRollCount > 0) {
+    lines.push(`- B-roll PiP inserts: **${bRollCount}**`);
+  }
+
+  const titleCount = (result.textOverlays ?? []).filter(
+    (entry): entry is { scene: number; text: string } => entry !== null,
+  ).length;
+  if (titleCount > 0) {
+    lines.push(`- Lower-third titles: **${titleCount}**`);
   }
 
   return lines.join("\n");

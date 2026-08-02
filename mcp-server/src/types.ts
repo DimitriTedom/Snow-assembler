@@ -41,6 +41,8 @@ export type AssemblyResult = {
   outputPath: string;
   captionsPath?: string | null;
   cutAheadOffsets?: number[] | null;
+  bRollProfiles?: Array<{ scene: number; image: string } | null> | null;
+  textOverlays?: Array<{ scene: number; text: string } | null> | null;
 };
 
 export type ProjectAssemblyRequest = {
@@ -62,6 +64,9 @@ export type ProjectAssemblyRequest = {
   cut_ahead_max?: number;
   grade?: number;
   letterbox?: boolean;
+  b_roll?: boolean;
+  b_roll_images_dir?: string;
+  overlay_text?: boolean;
   transition?: TransitionMode;
   transition_duration?: number;
   quality?: QualityPreset;

@@ -34,6 +34,43 @@ class AssemblyResult:
     transition_profiles: list[dict] | None = None
     scene_durations: list[float] | None = None
     cut_ahead_offsets: list[float] | None = None
+    b_roll_profiles: list[dict | None] | None = None
+    text_overlays: list[dict | None] | None = None
+
+
+@dataclass(frozen=True)
+class SceneOverlay:
+    b_roll: Path | None = None
+    text: str | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.b_roll is not None or self.text is not None
+
+
+_FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+]
+
+
+def resolve_font_file() -> str | None:
+    """First available TrueType/OpenType font for ``drawtext``, or None."""
+    for candidate in _FONT_CANDIDATES:
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+def escape_drawtext(text: str) -> str:
+    """Escape a label for a single-quoted ``drawtext=text=`` value.
+
+    Percent signs expand template expressions, and filtergraph quoting has no
+    escape inside single quotes, so a literal apostrophe must be closed and
+    reopened.
+    """
+    return text.replace("%", "%%").replace("'", "'\\''")
 
 
 def build_scale_filter(
@@ -89,6 +126,49 @@ def build_grade_filter(
     return ",".join(parts)
 
 
+def build_overlay_graph(
+    width: int,
+    height: int,
+    video_filter: str,
+    *,
+    b_roll: Path | None,
+    text: str | None,
+    font: str | None,
+) -> tuple[str, str] | None:
+    """Return ``(filter_complex, map_label)`` for PiP + lower-third overlays.
+
+    None when the scene has nothing to overlay, so the caller keeps the plain
+    ``-vf`` path and renders stay byte-identical whenever overlays are off.
+    ``b_roll`` becomes a seeded ~25%-width picture-in-picture in the bottom
+    right; ``text`` becomes a lower-third title (skipped when no ``font``).
+    """
+    if b_roll is None and text is None:
+        return None
+    parts: list[str] = [f"[0:v]{video_filter}[v0]"]
+    index = 0
+    if b_roll is not None:
+        pip_w = max(2, round(width * 0.25 / 2) * 2)
+        parts.append(f"[1:v]scale={pip_w}:-2,format=yuv420p[br]")
+        parts.append(
+            f"[v{index}][br]overlay=x=W-w-16:y=H-h-16:shortest=1[v{index + 1}]"
+        )
+        index += 1
+    if text is not None and font is not None:
+        size = max(12, round(height * 0.045))
+        margin = max(8, round(height * 0.05))
+        fontfile = font.replace(":", "\\\\:")
+        parts.append(
+            f"[v{index}]drawtext=fontfile={fontfile}:"
+            f"text='{escape_drawtext(text)}':"
+            f"fontcolor=white:fontsize={size}:"
+            f"x=(w-text_w)/2:y=h-text_h-{margin}:"
+            f"box=1:boxcolor=black@0.45:boxborderw=10:"
+            f"enable='gte(t,0.6)'[v{index + 1}]"
+        )
+        index += 1
+    return ";".join(parts), f"[v{index}]"
+
+
 def image_to_clip(
     ffmpeg: str,
     asset: SceneAsset,
@@ -103,6 +183,9 @@ def image_to_clip(
     grade: float = 0.0,
     letterbox: bool = False,
     grade_seed: int | None = None,
+    b_roll: Path | None = None,
+    text: str | None = None,
+    font: str | None = None,
 ) -> None:
     duration = asset.scene.duration if duration is None else duration
     video_filter = build_scale_filter(width, height, motion_profile, duration, fps)
@@ -121,8 +204,20 @@ def image_to_clip(
         str(asset.image_path),
         "-t",
         f"{duration:.3f}",
-        "-vf",
-        video_filter,
+    ]
+    if b_roll is not None:
+        command += ["-loop", "1", "-i", str(b_roll), "-t", f"{duration:.3f}"]
+
+    graph = build_overlay_graph(
+        width, height, video_filter, b_roll=b_roll, text=text, font=font
+    )
+    if graph is not None:
+        graph_str, map_label = graph
+        command += ["-filter_complex", graph_str, "-map", map_label]
+    else:
+        command += ["-vf", video_filter]
+
+    command += [
         "-c:v",
         "libx264",
         *encode_args(quality),
@@ -150,6 +245,8 @@ def video_to_clip(
     grade: float = 0.0,
     letterbox: bool = False,
     grade_seed: int | None = None,
+    text: str | None = None,
+    font: str | None = None,
 ) -> None:
     duration = asset.scene.duration if duration is None else duration
     video_filter = build_scale_filter(width, height, None, duration, fps)
@@ -166,8 +263,17 @@ def video_to_clip(
         str(asset.video_path),
         "-t",
         f"{duration:.3f}",
-        "-vf",
-        video_filter,
+    ]
+    graph = build_overlay_graph(
+        width, height, video_filter, b_roll=None, text=text, font=font
+    )
+    if graph is not None:
+        graph_str, map_label = graph
+        command += ["-filter_complex", graph_str, "-map", map_label]
+    else:
+        command += ["-vf", video_filter]
+
+    command += [
         "-c:v",
         "libx264",
         *encode_args(quality),
@@ -350,6 +456,48 @@ def _apply_cut_ahead(
     return durations, offsets
 
 
+def _build_overlay_plan(
+    assets,
+    *,
+    b_roll: bool,
+    overlay_text: bool,
+    b_roll_images: list[Path] | None,
+    seed: int | None,
+    font: str | None,
+) -> tuple[list[SceneOverlay], list[dict | None] | None, list[dict | None] | None]:
+    """Per-scene PiP + lower-third plan.
+
+    Roughly a third of interior scenes (never the first or last) get a seeded
+    PiP pulled from ``b_roll_images`` (cycled with ``rng.randrange``); every
+    scene with a non-empty label gets a lower-third when a font is available.
+    The introspection lists come back ``None`` when nothing was applied, so
+    renders stay explainable (and byte-identical when overlays are off).
+    """
+    rng = random.Random(seed)
+    overlays: list[SceneOverlay] = []
+    b_roll_profiles: list[dict | None] = []
+    text_overlays: list[dict | None] = []
+    for index, asset in enumerate(assets):
+        pip: Path | None = None
+        if b_roll and b_roll_images and 0 < index < len(assets) - 1 and rng.random() < 0.4:
+            pip = b_roll_images[rng.randrange(len(b_roll_images))]
+        text: str | None = None
+        if overlay_text and font is not None and asset.scene.text.strip():
+            text = asset.scene.text.strip()
+        overlays.append(SceneOverlay(b_roll=pip, text=text))
+        b_roll_profiles.append(
+            {"scene": asset.scene.id, "image": pip.name} if pip is not None else None
+        )
+        text_overlays.append(
+            {"scene": asset.scene.id, "text": text} if text is not None else None
+        )
+    if not any(profile is not None for profile in b_roll_profiles):
+        b_roll_profiles = None
+    if not any(entry is not None for entry in text_overlays):
+        text_overlays = None
+    return overlays, b_roll_profiles, text_overlays
+
+
 def assemble_video_episode(
     assets: list[VideoAsset],
     audio_path: Path,
@@ -368,6 +516,7 @@ def assemble_video_episode(
     cut_ahead_max: float = _CUT_AHEAD_MAX,
     grade: float = 0.0,
     letterbox: bool = False,
+    overlay_text: bool = False,
     on_progress: ProgressCallback = None,
 ) -> AssemblyResult:
     if not assets:
@@ -406,6 +555,15 @@ def assemble_video_episode(
             total=nominal_total,
             cut_ahead_max=cut_ahead_max,
         )
+        font_file = resolve_font_file() if overlay_text else None
+        overlays, _, text_overlays = _build_overlay_plan(
+            assets,
+            b_roll=False,
+            overlay_text=overlay_text,
+            b_roll_images=None,
+            seed=seed,
+            font=font_file,
+        )
         for index, asset in enumerate(assets, start=1):
             if on_progress:
                 on_progress(index, total, "rendering_clips")
@@ -423,6 +581,8 @@ def assemble_video_episode(
                 grade=grade,
                 letterbox=letterbox,
                 grade_seed=seed + index if seed is not None else None,
+                text=overlays[index - 1].text,
+                font=font_file,
             )
             clip_paths.append(clip_path)
             durations.append(duration)
@@ -457,6 +617,7 @@ def assemble_video_episode(
             transition_profiles=[profile.to_dict() for profile in transition_profiles],
             scene_durations=effective_durations,
             cut_ahead_offsets=cut_ahead_offsets,
+            text_overlays=text_overlays,
         )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -484,6 +645,9 @@ def assemble_image_episode(
     cut_ahead_max: float = _CUT_AHEAD_MAX,
     grade: float = 0.0,
     letterbox: bool = False,
+    b_roll: bool = False,
+    b_roll_images: list[Path] | None = None,
+    overlay_text: bool = False,
     on_progress: ProgressCallback = None,
 ) -> AssemblyResult:
     if not assets:
@@ -553,6 +717,15 @@ def assemble_image_episode(
         if len(motion_profiles) != total:
             raise ValueError("motion_profiles length must match assets.")
 
+        font_file = resolve_font_file() if (b_roll or overlay_text) else None
+        overlays, b_roll_profiles, text_overlays = _build_overlay_plan(
+            assets,
+            b_roll=b_roll,
+            overlay_text=overlay_text,
+            b_roll_images=b_roll_images,
+            seed=seed,
+            font=font_file,
+        )
         for index, asset in enumerate(assets, start=1):
             if on_progress:
                 on_progress(index, total, "rendering_clips")
@@ -571,6 +744,9 @@ def assemble_image_episode(
                 grade=grade,
                 letterbox=letterbox,
                 grade_seed=seed + index if seed is not None else None,
+                b_roll=overlays[index - 1].b_roll,
+                text=overlays[index - 1].text,
+                font=font_file,
             )
             clip_paths.append(clip_path)
             durations.append(duration)
@@ -606,6 +782,8 @@ def assemble_image_episode(
             transition_profiles=[profile.to_dict() for profile in transition_profiles],
             scene_durations=effective_durations,
             cut_ahead_offsets=cut_ahead_offsets,
+            b_roll_profiles=b_roll_profiles,
+            text_overlays=text_overlays,
         )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)

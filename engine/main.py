@@ -21,7 +21,7 @@ from assemble import (
 )
 from captions import write_srt
 from ffmpeg_util import QualityPreset, ensure_ffmpeg
-from images import ImageNaming, match_scenes_to_images
+from images import ImageNaming, list_images, match_scenes_to_images
 from jobs import create_job, get_job, launch_job, request_cancel
 from presets import get_preset, list_presets
 from project import discover_images_dir, discover_scenes_json, resolve_project_paths
@@ -97,6 +97,9 @@ class ProjectAssemblyRequest(BaseModel):
     cut_ahead_max: float = Field(default=0.35, ge=0.1, le=0.6)
     grade: float = Field(default=0.0, ge=0.0, le=1.0)
     letterbox: bool = False
+    b_roll: bool = False
+    b_roll_images_dir: str | None = None
+    overlay_text: bool = False
     transition: TransitionMode = "none"
     transition_duration: float = Field(default=0.4, ge=0.1, le=2.0)
     quality: QualityPreset = "standard"
@@ -142,6 +145,8 @@ class AssemblyResponse(BaseModel):
     transitionProfiles: list[dict] | None = None
     sceneDurations: list[float] | None = None
     cutAheadOffsets: list[float] | None = None
+    bRollProfiles: list[dict | None] | None = None
+    textOverlays: list[dict | None] | None = None
 
 
 def apply_preset(request: ProjectAssemblyRequest) -> ProjectAssemblyRequest:
@@ -183,6 +188,40 @@ def filter_assets_by_range(assets, scene_range_start: int | None, scene_range_en
     if not filtered:
         raise ValueError("No scenes matched the requested scene range.")
     return filtered
+
+
+def resolve_b_roll_images(
+    project_dir: Path,
+    images_dir: Path,
+    validation,
+    b_roll_images_dir: str | None,
+) -> list[Path] | None:
+    """Resolve picture-in-picture source images, or None when unavailable.
+
+    Priority: explicit ``b_roll_images_dir``, then a ``b_roll`` subfolder, then
+    images that did not match any scene. None lets the assembler skip PiP
+    entirely rather than fail.
+    """
+    from project import _resolve_optional_path
+
+    if b_roll_images_dir:
+        candidate = _resolve_optional_path(project_dir, b_roll_images_dir)
+        if candidate is not None and candidate.exists() and candidate.is_dir():
+            images = list_images(candidate)
+            if images:
+                return images
+
+    default_dir = project_dir / "b_roll"
+    if default_dir.exists() and default_dir.is_dir():
+        images = list_images(default_dir)
+        if images:
+            return images
+
+    unused = getattr(validation, "unused_images", None)
+    if unused:
+        return list(unused)
+
+    return None
 
 
 def build_validation(
@@ -398,6 +437,12 @@ def _assemble_images_project(
         request.scene_range_end,
     )
 
+    b_roll_images = None
+    if request.b_roll:
+        b_roll_images = resolve_b_roll_images(
+            project_dir, images_path, validation, request.b_roll_images_dir
+        )
+
     result = assemble_image_episode(
         matched,
         audio_path,
@@ -414,6 +459,9 @@ def _assemble_images_project(
         cut_ahead_max=request.cut_ahead_max,
         grade=request.grade,
         letterbox=request.letterbox,
+        b_roll=request.b_roll,
+        b_roll_images=b_roll_images,
+        overlay_text=request.overlay_text,
         transition=request.transition,
         transition_duration=request.transition_duration,
         quality=request.quality,
@@ -438,6 +486,8 @@ def _assemble_images_project(
         transitionProfiles=result.transition_profiles,
         sceneDurations=result.scene_durations,
         cutAheadOffsets=result.cut_ahead_offsets,
+        bRollProfiles=result.b_roll_profiles,
+        textOverlays=result.text_overlays,
     )
 
 
@@ -504,6 +554,7 @@ def _assemble_videos_project(
         cut_ahead_max=request.cut_ahead_max,
         grade=request.grade,
         letterbox=request.letterbox,
+        overlay_text=request.overlay_text,
         on_progress=on_progress,
     )
     cleanup_temp_dir(result.temp_dir)
@@ -524,6 +575,7 @@ def _assemble_videos_project(
         transitionProfiles=result.transition_profiles,
         sceneDurations=result.scene_durations,
         cutAheadOffsets=result.cut_ahead_offsets,
+        textOverlays=result.text_overlays,
     )
 
 
@@ -585,11 +637,14 @@ async def assemble_images_upload(
     cut_ahead_max: float = Form(0.35),
     grade: float = Form(0.0),
     letterbox: bool = Form(False),
+    b_roll: bool = Form(False),
+    overlay_text: bool = Form(False),
     transition: TransitionMode = Form("none"),
     transition_duration: float = Form(0.4),
     quality: QualityPreset = Form("standard"),
     export_captions: bool = Form(False),
     output_filename: str = Form("assembled.mp4"),
+    b_roll_images: list[UploadFile] = File([]),
 ) -> FileResponse:
     temp_dir = Path(tempfile.mkdtemp(prefix="snow-assembler-upload-"))
     job_id = temp_dir.name.split("-")[-1]
@@ -607,6 +662,17 @@ async def assemble_images_upload(
                 continue
             target = images_dir / Path(upload.filename).name
             target.write_bytes(await upload.read())
+
+        b_roll_dir = temp_dir / "b_roll"
+        b_roll_images_paths: list[Path] = []
+        if b_roll:
+            b_roll_dir.mkdir(parents=True, exist_ok=True)
+            for upload in b_roll_images:
+                if not upload.filename:
+                    continue
+                target = b_roll_dir / Path(upload.filename).name
+                target.write_bytes(await upload.read())
+                b_roll_images_paths.append(target)
 
         narration_path = temp_dir / (narration.filename or "narration.mp3")
         narration_path.write_bytes(await narration.read())
@@ -636,6 +702,9 @@ async def assemble_images_upload(
             cut_ahead_max=cut_ahead_max,
             grade=grade,
             letterbox=letterbox,
+            b_roll=b_roll,
+            b_roll_images=b_roll_images_paths or None,
+            overlay_text=overlay_text,
             transition=transition,
             transition_duration=transition_duration,
             quality=quality,
@@ -655,6 +724,12 @@ async def assemble_images_upload(
                 "X-Snow-Output-Filename": safe_filename,
                 "X-Snow-Scene-Source": source,
                 "X-Snow-Total-Duration": str(result.total_duration),
+                "X-Snow-B-Roll-Count": str(
+                    sum(1 for item in result.b_roll_profiles or [] if item is not None)
+                ),
+                "X-Snow-Text-Overlay-Count": str(
+                    sum(1 for item in result.text_overlays or [] if item is not None)
+                ),
             },
         )
     except HTTPException:

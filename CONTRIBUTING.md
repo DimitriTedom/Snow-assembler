@@ -123,6 +123,14 @@ A final per-scene grade makes the render read as filmed rather than synthetic:
 
 The grade chain is built by `build_grade_filter(width, height, *, grade, letterbox, seed)` in `engine/assemble.py` and appended to each scene's motion filter graph in `image_to_clip` / `video_to_clip` (order: `eq` → `vignette` → `noise` → `pad`). Because every clip gets the same grade, transitions remain consistent and the concat/xfade paths never see resolution mismatches.
 
+### B-roll & lower-thirds
+
+Per-scene overlays make flat slideshows read as hand-built:
+
+- **B-roll picture-in-picture** (`b_roll`, default `False`; image episodes): a seeded ~25%-width frame of a leftover image overlays the bottom-right of roughly a third of interior scenes (never the first or last). Sources resolve in `resolve_b_roll_images` (main.py) as: explicit `b_roll_images_dir` → a `b_roll/` subfolder → images that did not match any scene. No source → the feature is silently skipped, never a failure.
+- **Lower-third titles** (`overlay_text`, default `False`): each scene's non-empty label is drawn as a bottom-center caption that fades in at `t=0.6s`. Text is escaped (`%` → `%%`, apostrophes round-trip through filtergraph quoting); the font is resolved from `_FONT_CANDIDATES` (DejaVu Sans in the container — installed in the Dockerfile via `fontconfig` + `fonts-dejavu-core`).
+- PiP uses a second looping input and `shortest=1`; the overlay graph (`build_overlay_graph` in `engine/assemble.py`) returns a `filter_complex` + map label, and falls back to the plain `-vf` path when a scene has nothing to overlay — so renders stay byte-identical whenever overlays are off.
+
 ### Introspection
 
 `AssemblyResult` now carries what was actually chosen, so renders are explainable:
@@ -132,6 +140,8 @@ The grade chain is built by `build_grade_filter(width, height, *, grade, letterb
 - `transition_profiles` — per-cut `mode` + applied `duration`.
 - `scene_durations` — effective per-scene durations when pause retiming and/or cut-ahead moved cuts (else `None`).
 - `cut_ahead_offsets` — per-cut seconds the visual leads the narration (`0.0` = on the line), `None` when no L-cuts applied.
+- `b_roll_profiles` — per-scene `{scene, image}` for every PiP insert, `None` when B-roll is off or had no sources.
+- `text_overlays` — per-scene `{scene, text}` for every lower-third, `None` when titles are off.
 
 `concat_clips` returns the transition profiles it applied; `MotionProfile` / `TransitionProfile` both expose `to_dict()` for serialization. The UI shows a compact "Moves: … · Cuts: … · Retimed: …" summary after each render.
 
@@ -198,3 +208,4 @@ Manual smoke path (useful when iterating on FFmpeg filters):
 6. To sanity-check pause retiming, add quiet windows straddling a scene boundary, then assert `retimed_boundaries` snapped that boundary to the pause center and `AssemblyResult.scene_durations` reflects it (while the total still sums to the timeline length).
 7. To sanity-check cut-ahead pacing, render with `retime=False` and a narration whose quiet window ends exactly on a scene boundary (a hard onset there). The beat boundary should come back with a positive `AssemblyResult.cut_ahead_offsets` entry, and `scene_durations` should still sum to the timeline.
 8. To sanity-check the post grade, render once with `grade=0.6` and once with `grade=0` (same seed): outputs must differ, the graded render must still be H.264/AAC, and two `grade=0.8` renders with the same seed must match byte-for-byte (seeded grain). With `letterbox=True`, `ffprobe` should report the frame 25% taller.
+9. To sanity-check overlays, render with `b_roll=True` (drop a couple of extra images into `b_roll/`), `overlay_text=True`, and a timeline whose scenes have labels: `AssemblyResult.b_roll_profiles` and `text_overlays` must list the picks, the first/last scenes must have no PiP, and the MP4 must still be H.264/AAC at the requested resolution. Two same-seed runs must match byte-for-byte.

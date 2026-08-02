@@ -52,6 +52,8 @@ export type AssemblyResult = {
   transitionProfiles?: Array<{ mode: string; duration: number }>;
   sceneDurations?: number[] | null;
   cutAheadOffsets?: number[] | null;
+  bRollProfiles?: Array<{ scene: number; image: string } | null> | null;
+  textOverlays?: Array<{ scene: number; text: string } | null> | null;
 };
 
 export type AssemblyPreset = {
@@ -91,6 +93,9 @@ export type ProjectAssemblySettings = {
   cutAheadMax: number;
   grade: number;
   letterbox: boolean;
+  bRoll: boolean;
+  bRollImagesDir?: string;
+  overlayText: boolean;
   transition: TransitionMode;
   transitionDuration: number;
   quality: QualityPreset;
