@@ -8,7 +8,9 @@ and the multipart upload path) and asserts the narration-aware outputs:
 - introspection fields (motionProfiles, boundaryTones, transitionProfiles,
   sceneDurations) are returned
 - pause retiming moves the scene-1 cut into the narration pause
-- outputs are H.264 + AAC, and the upload path sets its X-Snow-* headers
+- b-roll PiP / lower-thirds / sweetened audio render through the jobs API
+- outputs are H.264 + AAC (48 kHz stereo when sweetened), and the upload path
+  sets its X-Snow-* headers
 
 Requires the engine to be up:  `npm run engine:up` (or `docker compose up engine --build -d`).
 
@@ -124,6 +126,23 @@ def ffprobe_dimensions(path: Path) -> tuple[int, int]:
         return int(width), int(height)
     except ValueError:
         return 0, 0
+
+
+def ffprobe_audio(path: Path) -> dict:
+    ffprobe = shutil.which("ffprobe")
+    result = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "a:0",
+         "-show_entries", "stream=codec_name,channels,sample_rate",
+         "-of", "default=noprint_wrappers=1", str(path)],
+        capture_output=True, text=True,
+    )
+    info: dict = {}
+    for line in result.stdout.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        info[key] = value
+    return info
 
 
 def host_path(container_path: str) -> Path:
@@ -312,6 +331,40 @@ def main() -> int:
               overlay_codecs.get("video") == "h264" and overlay_codecs.get("audio") == "aac",
               str(overlay_codecs))
 
+    # 3d. audio sweetening through the jobs API (procedural bed)
+    sweet_payload = {
+        "project_dir": container_path(overlay_project),
+        "media_type": "images",
+        "image_naming": "sequential",
+        "width": 1280,
+        "height": 720,
+        "fps": 24,
+        "motion": "none",
+        "transition": "none",
+        "seed": 1,
+        "narration_probe": False,
+        "retime": False,
+        "quality": "draft",
+        "sweeten_audio": True,
+        "output_filename": "e2e_sweet.mp4",
+    }
+    started = post_json("/assemble/jobs", sweet_payload)
+    sweet_job = poll_job(started["jobId"])
+    check("sweeten job completed", sweet_job["status"] == "completed",
+          sweet_job.get("error") or sweet_job.get("message"))
+    if sweet_job.get("result", {}).get("outputPath"):
+        sweet_path = host_path(sweet_job["result"]["outputPath"])
+        sweet_codecs = ffprobe_codecs(sweet_path)
+        check("sweetened output codecs h264+aac",
+              sweet_codecs.get("video") == "h264" and sweet_codecs.get("audio") == "aac",
+              str(sweet_codecs))
+        sweet_audio = ffprobe_audio(sweet_path)
+        check("sweetened audio is 48kHz stereo aac",
+              sweet_audio.get("codec_name") == "aac"
+              and sweet_audio.get("channels") == "2"
+              and sweet_audio.get("sample_rate") == "48000",
+              str(sweet_audio))
+
     # 4. upload endpoint (multipart) exercises Form fields incl. narration_probe/retime
     boundary = "----snow-e2e-" + uuid.uuid4().hex
     parts: list[bytes] = []
@@ -338,9 +391,11 @@ def main() -> int:
     add_field("retime", "true")
     add_field("b_roll", "true")
     add_field("overlay_text", "true")
+    add_field("sweeten_audio", "true")
     add_field("output_filename", "upload_e2e.mp4")
     add_file("scenes_json", "scenes.json", "application/json", (FIXTURES / "scenes.json").read_bytes())
     add_file("narration", "narration.wav", "audio/wav", (FIXTURES / "narration.wav").read_bytes())
+    add_file("music", "bed.wav", "audio/wav", (FIXTURES / "narration.wav").read_bytes())
     add_file("images", "0000_test.png", "image/png", (FIXTURES / "images" / "0000_test.png").read_bytes())
     add_file("images", "0002_test.png", "image/png", (FIXTURES / "images" / "0002_test.png").read_bytes())
     add_file("b_roll_images", "b1.png", "image/png", (FIXTURES / "images" / "0000_test.png").read_bytes())
@@ -369,10 +424,19 @@ def main() -> int:
         check("upload text-overlay count matches scenes",
               headers.get("x-snow-text-overlay-count") == "2",
               str(headers.get("x-snow-text-overlay-count")))
+        check("upload reports sweetened audio",
+              headers.get("x-snow-sweetened") == "true",
+              str(headers.get("x-snow-sweetened")))
         upload_codecs = ffprobe_codecs(upload_out)
         check("upload output codecs h264+aac",
               upload_codecs.get("video") == "h264" and upload_codecs.get("audio") == "aac",
               str(upload_codecs))
+        upload_audio = ffprobe_audio(upload_out)
+        check("upload sweetened audio is 48kHz stereo aac",
+              upload_audio.get("codec_name") == "aac"
+              and upload_audio.get("channels") == "2"
+              and upload_audio.get("sample_rate") == "48000",
+              str(upload_audio))
     except urllib.error.HTTPError as error:
         check("upload succeeded", False, f"HTTP {error.code}: {error.read()[:400]}")
 

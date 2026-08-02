@@ -131,6 +131,14 @@ Per-scene overlays make flat slideshows read as hand-built:
 - **Lower-third titles** (`overlay_text`, default `False`): each scene's non-empty label is drawn as a bottom-center caption that fades in at `t=0.6s`. Text is escaped (`%` → `%%`, apostrophes round-trip through filtergraph quoting); the font is resolved from `_FONT_CANDIDATES` (DejaVu Sans in the container — installed in the Dockerfile via `fontconfig` + `fonts-dejavu-core`).
 - PiP uses a second looping input and `shortest=1`; the overlay graph (`build_overlay_graph` in `engine/assemble.py`) returns a `filter_complex` + map label, and falls back to the plain `-vf` path when a scene has nothing to overlay — so renders stay byte-identical whenever overlays are off.
 
+### Audio sweetening
+
+A final mixing pass makes the narration read as a produced track (`sweeten_audio`, default `False`):
+
+- **Music bed** (`music_path`, optional; project-relative or absolute): when supplied, it is looped with `-stream_loop -1` and trimmed to the episode length. Without one, `engine/audio_mix.py` synthesizes a **seeded ambient pad** — a 4-chord Am–F–C–G progression rendered to a stereo 16-bit 44.1 kHz WAV with the standard library only (`array`/`math`/`wave`), fully deterministic from the run seed. Same seed → same bed, so byte-determinism holds.
+- **Filter graph** (`build_sweeten_graph` in `engine/audio_mix.py`): normalize narration and bed separately (loudnorm, `linear=true`), duck the bed under the narration with `sidechaincompress` (threshold `0.05`, ratio `8`, 40 ms attack / 400 ms release), `amix` both (stereo forced before/after so the mix never collapses to mono), then master the mix with `loudnorm I=-14:TP=-1.5:LRA=11` and a `highpass f=80` on the voice chain. Output is PCM 48 kHz stereo.
+- The sweetened track replaces the raw narration at the mux step (`_prepare_sweetened_audio` in `engine/assemble.py`, before `mux_audio`), so the final container keeps its usual H.264 + AAC 192 kbit/s.
+
 ### Introspection
 
 `AssemblyResult` now carries what was actually chosen, so renders are explainable:
@@ -171,7 +179,7 @@ Presets can carry optional `motionIntensity`, `grade`, and `letterbox`; `apply_p
 
 ## Testing
 
-The engine has a pytest suite in `engine/tests/` covering the pure logic (scenes parsing, motion/transition profiles, audio probe + pause retiming + cut-ahead pacing, the post-grade filter chain, asset matching) plus FFmpeg integration renders (episode assembly, determinism, codec output, grade/letterbox).
+The engine has a pytest suite in `engine/tests/` covering the pure logic (scenes parsing, motion/transition profiles, audio probe + pause retiming + cut-ahead pacing, the post-grade filter chain, asset matching, the sweetening bed + filter graph) plus FFmpeg integration renders (episode assembly, determinism, codec output, grade/letterbox, b-roll/lower-thirds, sweetened audio).
 
 ```bash
 cd engine
@@ -209,3 +217,4 @@ Manual smoke path (useful when iterating on FFmpeg filters):
 7. To sanity-check cut-ahead pacing, render with `retime=False` and a narration whose quiet window ends exactly on a scene boundary (a hard onset there). The beat boundary should come back with a positive `AssemblyResult.cut_ahead_offsets` entry, and `scene_durations` should still sum to the timeline.
 8. To sanity-check the post grade, render once with `grade=0.6` and once with `grade=0` (same seed): outputs must differ, the graded render must still be H.264/AAC, and two `grade=0.8` renders with the same seed must match byte-for-byte (seeded grain). With `letterbox=True`, `ffprobe` should report the frame 25% taller.
 9. To sanity-check overlays, render with `b_roll=True` (drop a couple of extra images into `b_roll/`), `overlay_text=True`, and a timeline whose scenes have labels: `AssemblyResult.b_roll_profiles` and `text_overlays` must list the picks, the first/last scenes must have no PiP, and the MP4 must still be H.264/AAC at the requested resolution. Two same-seed runs must match byte-for-byte.
+10. To sanity-check audio sweetening, render the same episode once with `sweeten_audio=True` and once without (same seed): outputs must differ, the sweetened MP4 must still be H.264/AAC 48 kHz stereo, two same-seed sweetened runs must match byte-for-byte, and passing a `music_path` must produce a different (but still reproducible) result than the procedural bed. A missing `music_path` file must raise `FileNotFoundError`.

@@ -67,6 +67,8 @@ export type ProjectAssemblyRequest = {
   b_roll?: boolean;
   b_roll_images_dir?: string;
   overlay_text?: boolean;
+  sweeten_audio?: boolean;
+  music_path?: string;
   transition?: TransitionMode;
   transition_duration?: number;
   quality?: QualityPreset;

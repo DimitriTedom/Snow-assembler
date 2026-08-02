@@ -38,6 +38,7 @@ export function summarizeAssembly(
     cutAheadOffsets?: number[] | null;
     bRollProfiles?: Array<{ scene: number; image: string } | null> | null;
     textOverlays?: Array<{ scene: number; text: string } | null> | null;
+    sweetened?: boolean;
   },
   projectDir: string,
 ): string {
@@ -68,6 +69,10 @@ export function summarizeAssembly(
   ).length;
   if (titleCount > 0) {
     lines.push(`- Lower-third titles: **${titleCount}**`);
+  }
+
+  if (result.sweetened) {
+    lines.push("- Audio sweetened: ducked music bed, −14 LUFS / −1.5 TP");
   }
 
   return lines.join("\n");

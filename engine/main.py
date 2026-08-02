@@ -100,6 +100,8 @@ class ProjectAssemblyRequest(BaseModel):
     b_roll: bool = False
     b_roll_images_dir: str | None = None
     overlay_text: bool = False
+    sweeten_audio: bool = False
+    music_path: str | None = None
     transition: TransitionMode = "none"
     transition_duration: float = Field(default=0.4, ge=0.1, le=2.0)
     quality: QualityPreset = "standard"
@@ -222,6 +224,15 @@ def resolve_b_roll_images(
         return list(unused)
 
     return None
+
+
+def resolve_music_path(project_dir: Path, music_path: str | None) -> Path | None:
+    """Resolve an optional music file relative to the project dir."""
+    if not music_path:
+        return None
+    from project import _resolve_optional_path
+
+    return _resolve_optional_path(project_dir, music_path)
 
 
 def build_validation(
@@ -443,6 +454,8 @@ def _assemble_images_project(
             project_dir, images_path, validation, request.b_roll_images_dir
         )
 
+    music_path = resolve_music_path(project_dir, request.music_path)
+
     result = assemble_image_episode(
         matched,
         audio_path,
@@ -462,6 +475,8 @@ def _assemble_images_project(
         b_roll=request.b_roll,
         b_roll_images=b_roll_images,
         overlay_text=request.overlay_text,
+        sweeten_audio=request.sweeten_audio,
+        music_path=music_path,
         transition=request.transition,
         transition_duration=request.transition_duration,
         quality=request.quality,
@@ -537,6 +552,8 @@ def _assemble_videos_project(
         request.scene_range_end,
     )
 
+    music_path = resolve_music_path(project_dir, request.music_path)
+
     result = assemble_video_episode(
         matched,
         audio_path,
@@ -555,6 +572,8 @@ def _assemble_videos_project(
         grade=request.grade,
         letterbox=request.letterbox,
         overlay_text=request.overlay_text,
+        sweeten_audio=request.sweeten_audio,
+        music_path=music_path,
         on_progress=on_progress,
     )
     cleanup_temp_dir(result.temp_dir)
@@ -639,12 +658,14 @@ async def assemble_images_upload(
     letterbox: bool = Form(False),
     b_roll: bool = Form(False),
     overlay_text: bool = Form(False),
+    sweeten_audio: bool = Form(False),
     transition: TransitionMode = Form("none"),
     transition_duration: float = Form(0.4),
     quality: QualityPreset = Form("standard"),
     export_captions: bool = Form(False),
     output_filename: str = Form("assembled.mp4"),
     b_roll_images: list[UploadFile] = File([]),
+    music: UploadFile | None = File(None),
 ) -> FileResponse:
     temp_dir = Path(tempfile.mkdtemp(prefix="snow-assembler-upload-"))
     job_id = temp_dir.name.split("-")[-1]
@@ -677,6 +698,11 @@ async def assemble_images_upload(
         narration_path = temp_dir / (narration.filename or "narration.mp3")
         narration_path.write_bytes(await narration.read())
 
+        music_path = None
+        if music is not None and music.filename:
+            music_path = temp_dir / Path(music.filename).name
+            music_path.write_bytes(await music.read())
+
         scenes, source, _ = load_scenes_json(scenes_path)
         validation = match_scenes_to_images(scenes, images_dir, naming=image_naming)
         if validation.missing:
@@ -705,6 +731,8 @@ async def assemble_images_upload(
             b_roll=b_roll,
             b_roll_images=b_roll_images_paths or None,
             overlay_text=overlay_text,
+            sweeten_audio=sweeten_audio,
+            music_path=music_path,
             transition=transition,
             transition_duration=transition_duration,
             quality=quality,
@@ -730,6 +758,7 @@ async def assemble_images_upload(
                 "X-Snow-Text-Overlay-Count": str(
                     sum(1 for item in result.text_overlays or [] if item is not None)
                 ),
+                "X-Snow-Sweetened": str(sweeten_audio).lower(),
             },
         )
     except HTTPException:

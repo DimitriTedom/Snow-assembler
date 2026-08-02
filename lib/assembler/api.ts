@@ -37,6 +37,10 @@ type EngineProjectBody = Partial<ProjectAssemblySettings> & {
   bRollImagesDir?: string;
   overlay_text?: boolean;
   overlayText?: boolean;
+  sweeten_audio?: boolean;
+  sweetenAudio?: boolean;
+  music_path?: string;
+  musicPath?: string;
   transition_duration?: number;
   transitionDuration?: number;
   export_captions?: boolean;
@@ -149,6 +153,8 @@ export function toEngineProjectPayload(settings: EngineProjectBody) {
     b_roll: settings.b_roll ?? settings.bRoll ?? false,
     b_roll_images_dir: resolveEnginePath(settings.b_roll_images_dir ?? settings.bRollImagesDir),
     overlay_text: settings.overlay_text ?? settings.overlayText ?? false,
+    sweeten_audio: settings.sweeten_audio ?? settings.sweetenAudio ?? false,
+    music_path: resolveEnginePath(settings.music_path ?? settings.musicPath),
     transition: settings.transition ?? "none",
     transition_duration: settings.transition_duration ?? settings.transitionDuration ?? 0.4,
     quality: settings.quality ?? "standard",

@@ -96,6 +96,8 @@ export type ProjectAssemblySettings = {
   bRoll: boolean;
   bRollImagesDir?: string;
   overlayText: boolean;
+  sweetenAudio: boolean;
+  musicPath?: string;
   transition: TransitionMode;
   transitionDuration: number;
   quality: QualityPreset;

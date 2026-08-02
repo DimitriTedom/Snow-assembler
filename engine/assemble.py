@@ -10,6 +10,7 @@ from typing import Callable
 
 from ffmpeg_util import QualityPreset, encode_args, ensure_ffmpeg, run_command
 from audio import NarrationProbe, probe_narration
+from audio_mix import generate_synth_bed, sweeten_audio as render_sweetened
 from images import SceneAsset
 from motion import MotionMode, MotionProfile, build_motion_filter, generate_motion_profiles
 from transitions import TransitionMode, concat_clips
@@ -325,6 +326,42 @@ def _probe_narration_safe(audio_path: Path) -> NarrationProbe | None:
         return None
 
 
+def _music_bed(
+    temp_dir: Path,
+    duration: float,
+    *,
+    music_path: Path | None,
+    seed: int | None,
+) -> Path:
+    """Return the music bed to mix: the caller's file or a seeded synth pad."""
+    if music_path is not None:
+        if not music_path.exists():
+            raise FileNotFoundError(f"Music file not found: {music_path}")
+        return music_path
+    bed = temp_dir / "music_bed.wav"
+    generate_synth_bed(bed, duration=duration, seed=seed)
+    return bed
+
+
+def _prepare_sweetened_audio(
+    ffmpeg: str,
+    temp_dir: Path,
+    audio_path: Path,
+    *,
+    sweeten_audio: bool,
+    music_path: Path | None,
+    seed: int | None,
+    duration: float,
+) -> Path:
+    """Mix narration + bed into a sweetened PCM track, or return narration."""
+    if not sweeten_audio:
+        return audio_path
+    bed = _music_bed(temp_dir, duration, music_path=music_path, seed=seed)
+    sweetened = temp_dir / "sweetened.wav"
+    render_sweetened(ffmpeg, audio_path, bed, sweetened, duration=duration)
+    return sweetened
+
+
 def _motion_summaries(motion_profiles: list[MotionProfile | None] | None) -> list[dict] | None:
     if motion_profiles is None:
         return None
@@ -517,6 +554,8 @@ def assemble_video_episode(
     grade: float = 0.0,
     letterbox: bool = False,
     overlay_text: bool = False,
+    sweeten_audio: bool = False,
+    music_path: Path | None = None,
     on_progress: ProgressCallback = None,
 ) -> AssemblyResult:
     if not assets:
@@ -605,7 +644,16 @@ def assemble_video_episode(
         if on_progress:
             on_progress(total, total, "muxing_audio")
 
-        mux_audio(ffmpeg, silent_video, audio_path, output_path)
+        final_audio = _prepare_sweetened_audio(
+            ffmpeg,
+            temp_dir,
+            audio_path,
+            sweeten_audio=sweeten_audio,
+            music_path=music_path,
+            seed=seed,
+            duration=nominal_total,
+        )
+        mux_audio(ffmpeg, silent_video, final_audio, output_path)
 
         total_duration = round(sum(asset.scene.duration for asset in assets), 3)
         return AssemblyResult(
@@ -648,6 +696,8 @@ def assemble_image_episode(
     b_roll: bool = False,
     b_roll_images: list[Path] | None = None,
     overlay_text: bool = False,
+    sweeten_audio: bool = False,
+    music_path: Path | None = None,
     on_progress: ProgressCallback = None,
 ) -> AssemblyResult:
     if not assets:
@@ -769,7 +819,16 @@ def assemble_image_episode(
         if on_progress:
             on_progress(total, total, "muxing_audio")
 
-        mux_audio(ffmpeg, silent_video, audio_path, output_path)
+        final_audio = _prepare_sweetened_audio(
+            ffmpeg,
+            temp_dir,
+            audio_path,
+            sweeten_audio=sweeten_audio,
+            music_path=music_path,
+            seed=seed,
+            duration=nominal_total,
+        )
+        mux_audio(ffmpeg, silent_video, final_audio, output_path)
 
         total_duration = round(sum(asset.scene.duration for asset in assets), 3)
         return AssemblyResult(

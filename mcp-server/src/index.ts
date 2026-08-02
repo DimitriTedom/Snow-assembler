@@ -153,6 +153,16 @@ const projectSchema = z
       .boolean()
       .default(false)
       .describe("Fade each scene's label in as a lower-third title"),
+    sweeten_audio: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Duck a music bed under narration, high-pass the voice, and master to -14 LUFS / -1.5 TP",
+      ),
+    music_path: z
+      .string()
+      .optional()
+      .describe("Optional music file (project-relative); defaults to a seeded procedural bed"),
     transition: z
       .enum(["none", "crossfade", "fade_black", "wipe_left", "slide_left", "auto"])
       .default("none")
@@ -207,6 +217,8 @@ server.registerTool(
       b_roll: input.b_roll,
       b_roll_images_dir: input.b_roll_images_dir,
       overlay_text: input.overlay_text,
+      sweeten_audio: input.sweeten_audio,
+      music_path: input.music_path,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,
@@ -274,6 +286,8 @@ server.registerTool(
       b_roll: input.b_roll,
       b_roll_images_dir: input.b_roll_images_dir,
       overlay_text: input.overlay_text,
+      sweeten_audio: input.sweeten_audio,
+      music_path: input.music_path,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,
@@ -283,7 +297,7 @@ server.registerTool(
       preset_id: input.preset_id,
     });
 
-    const summary = summarizeAssembly(result, projectDir);
+    const summary = summarizeAssembly({ ...result, sweetened: input.sweeten_audio }, projectDir);
     return textResult(summary, { projectDir, ...result });
   },
 );

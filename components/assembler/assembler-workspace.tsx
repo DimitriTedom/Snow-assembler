@@ -100,6 +100,7 @@ function createSettingsForWorkflow(workflow: WorkflowMode): ProjectAssemblySetti
       letterbox: false,
       bRoll: false,
       overlayText: false,
+      sweetenAudio: false,
       transition: "none",
       transitionDuration: 0.4,
       quality: "standard",
@@ -139,6 +140,7 @@ export function AssemblerWorkspace() {
   const [narration, setNarration] = useState<File | null>(null);
   const [images, setImages] = useState<File[]>([]);
   const [bRollImages, setBRollImages] = useState<File[]>([]);
+  const [music, setMusic] = useState<File | null>(null);
 
   const isVideoWorkflow = settings.mediaType === "videos";
   const assetLabel = isVideoWorkflow ? "Clip" : "Image";
@@ -363,6 +365,7 @@ export function AssemblerWorkspace() {
       formData.append("letterbox", String(settings.letterbox));
       formData.append("b_roll", String(settings.bRoll));
       formData.append("overlay_text", String(settings.overlayText));
+      formData.append("sweeten_audio", String(settings.sweetenAudio));
       if (settings.seed !== undefined) {
         formData.append("seed", String(settings.seed));
       }
@@ -373,6 +376,9 @@ export function AssemblerWorkspace() {
       formData.append("output_filename", normalizeOutputFilename(settings.outputFilename));
       images.forEach((file) => formData.append("images", file, file.name));
       bRollImages.forEach((file) => formData.append("b_roll_images", file, file.name));
+      if (music) {
+        formData.append("music", music, music.name);
+      }
 
       const response = await postAssemblerUpload("assemble", formData, abortController.signal);
 
@@ -694,6 +700,22 @@ export function AssemblerWorkspace() {
                         placeholder="leave empty — auto-detect .m4a"
                       />
                     </div>
+                    {settings.sweetenAudio ? (
+                      <div className="space-y-2">
+                        <Label htmlFor="musicPath">Music file (optional)</Label>
+                        <Input
+                          id="musicPath"
+                          value={settings.musicPath ?? ""}
+                          onChange={(event) =>
+                            setSettings((current) => ({
+                              ...current,
+                              musicPath: event.target.value || undefined,
+                            }))
+                          }
+                          placeholder="leave empty — procedural bed"
+                        />
+                      </div>
+                    ) : null}
                   </>
                 )}
                 {isVideoWorkflow ? (
@@ -710,6 +732,22 @@ export function AssemblerWorkspace() {
                       }
                       placeholder="leave empty — auto-detect .m4a"
                     />
+                    {settings.sweetenAudio ? (
+                      <div className="space-y-2">
+                        <Label htmlFor="musicPathVideo">Music file (optional)</Label>
+                        <Input
+                          id="musicPathVideo"
+                          value={settings.musicPath ?? ""}
+                          onChange={(event) =>
+                            setSettings((current) => ({
+                              ...current,
+                              musicPath: event.target.value || undefined,
+                            }))
+                          }
+                          placeholder="leave empty — procedural bed"
+                        />
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -734,6 +772,26 @@ export function AssemblerWorkspace() {
                   onChange={(event) => setNarration(event.target.files?.[0] ?? null)}
                 />
               </div>
+              {settings.sweetenAudio ? (
+                <div className="space-y-2">
+                  <Label htmlFor="music">Music file (optional)</Label>
+                  <Input
+                    id="music"
+                    type="file"
+                    accept="audio/*,.m4a,.mp3,.wav"
+                    onChange={(event) => setMusic(event.target.files?.[0] ?? null)}
+                  />
+                  {music ? (
+                    <p className="text-xs text-muted-foreground">
+                      {music.name} — leave empty to use a procedural bed.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Leave empty to use a procedural music bed.
+                    </p>
+                  )}
+                </div>
+              ) : null}
               <div className="space-y-2">
                 <Label htmlFor="images">Batch images</Label>
                 <Input
@@ -1054,6 +1112,29 @@ export function AssemblerWorkspace() {
                 </Label>
                 <p className="text-xs text-muted-foreground">
                   Fade in each scene's label as a caption near the bottom.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+              <input
+                id="sweetenAudio"
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-input"
+                checked={settings.sweetenAudio}
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    sweetenAudio: event.target.checked,
+                    presetId: undefined,
+                  }))
+                }
+              />
+              <div className="space-y-1">
+                <Label htmlFor="sweetenAudio" className="font-normal">
+                  Audio sweetening
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Duck a music bed under narration and master to −14 LUFS.
                 </p>
               </div>
             </div>
