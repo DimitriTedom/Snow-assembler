@@ -70,9 +70,13 @@ D:/Videos/my-channel/episode-01  →  /data/projects/my-channel/episode-01
 | slideshow-static | none | hard cut | standard |
 | slideshow-ken-burns | Ken Burns | crossfade | standard |
 | slideshow-cinematic | Ken Burns | fade to black | high |
+| slideshow-natural | auto (varied) | auto (mixed) | standard |
+| slideshow-aggressive | auto (varied) | auto (mixed) | high |
 | video-clips-standard | — | hard cut | standard |
 | video-clips-smooth | — | crossfade | standard |
 | draft-preview | none | hard cut | draft (fast) |
+
+Variety modes (`motion: auto`, `transition: auto`) generate seeded per-scene camera moves and mixed cuts so output reads as hand-edited. When narration is supplied, the engine also probes its loudness: each camera move **holds → moves → settles** onto the scene's emphasized word, cut types are biased toward hard cuts/wipes on beats and dissolves on breaths, and scene cuts are **snapped into narration pauses** (cut on the breath) so edits never land mid-word. All of it degrades gracefully if the audio can't be decoded. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## Scene JSON formats
 

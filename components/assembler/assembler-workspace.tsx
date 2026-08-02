@@ -24,6 +24,12 @@ import { SystemMonitor } from "@/components/assembler/system-monitor";
 import { useOperationTimer } from "@/hooks/use-operation-timer";
 import { elapsedSuffix } from "@/lib/format-elapsed";
 import { isAbortError } from "@/lib/assembler/engine-errors";
+import {
+  formatCutLabel,
+  formatDuration,
+  formatMoveLabel,
+  formatPhase,
+} from "@/lib/assembler/labels";
 import { SceneMatchTable } from "@/components/assembler/scene-match-table";
 import { WorkflowSteps } from "@/components/assembler/workflow-steps";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +59,7 @@ import type {
 } from "@/lib/assembler/types";
 
 const TRANSITION_OPTIONS: { value: TransitionMode; label: string }[] = [
+  { value: "auto", label: "Auto (beat-aware cuts)" },
   { value: "none", label: "Hard cut" },
   { value: "crossfade", label: "Crossfade" },
   { value: "fade_black", label: "Fade to black" },
@@ -70,7 +77,7 @@ function createSettingsForWorkflow(workflow: WorkflowMode): ProjectAssemblySetti
   const preset =
     workflow === "video-clips"
       ? DEFAULT_PRESETS.find((entry) => entry.id === "video-clips-standard")!
-      : DEFAULT_PRESETS.find((entry) => entry.id === "slideshow-static")!;
+      : DEFAULT_PRESETS.find((entry) => entry.id === "slideshow-natural")!;
 
   return applyPresetToSettings(
     {
@@ -82,6 +89,9 @@ function createSettingsForWorkflow(workflow: WorkflowMode): ProjectAssemblySetti
       mediaType: workflow === "video-clips" ? "videos" : "images",
       imageNaming: "sequential",
       motion: "none",
+      motionIntensity: 1.0,
+      narrationProbe: true,
+      retime: true,
       transition: "none",
       transitionDuration: 0.4,
       quality: "standard",
@@ -89,29 +99,6 @@ function createSettingsForWorkflow(workflow: WorkflowMode): ProjectAssemblySetti
     },
     preset,
   );
-}
-
-function formatDuration(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  const remainder = (seconds % 60).toFixed(1);
-  return `${minutes}m ${remainder}s`;
-}
-
-function formatPhase(phase: string) {
-  switch (phase) {
-    case "rendering_clips":
-      return "Rendering scenes";
-    case "concatenating":
-      return "Applying transitions";
-    case "muxing_audio":
-      return "Muxing narration";
-    case "starting":
-      return "Starting";
-    case "done":
-      return "Complete";
-    default:
-      return phase.replace(/_/g, " ");
-  }
 }
 
 function downloadBlob(filename: string, blob: Blob) {
@@ -205,9 +192,7 @@ export function AssemblerWorkspace() {
 
       setValidation(payload as ValidationResult);
       const assetWord = settings.mediaType === "videos" ? "clips" : "images";
-      toast.success(
-        `${payload.matchedCount}/${payload.sceneCount} scenes matched (${assetWord}).`,
-      );
+      toast.success(`${payload.matchedCount}/${payload.sceneCount} scenes matched (${assetWord}).`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Validation failed.");
     } finally {
@@ -360,6 +345,12 @@ export function AssemblerWorkspace() {
       formData.append("height", String(settings.height));
       formData.append("fps", String(settings.fps));
       formData.append("motion", settings.motion);
+      formData.append("motion_intensity", String(settings.motionIntensity));
+      formData.append("narration_probe", String(settings.narrationProbe));
+      formData.append("retime", String(settings.retime));
+      if (settings.seed !== undefined) {
+        formData.append("seed", String(settings.seed));
+      }
       formData.append("transition", settings.transition);
       formData.append("transition_duration", String(settings.transitionDuration));
       formData.append("quality", settings.quality);
@@ -435,9 +426,7 @@ export function AssemblerWorkspace() {
       <div
         className={cn(
           "rounded-xl border px-4 py-3",
-          isVideoWorkflow
-            ? "border-primary/25 bg-primary/5"
-            : "border-white/8 bg-secondary/30",
+          isVideoWorkflow ? "border-primary/25 bg-primary/5" : "border-white/8 bg-secondary/30",
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -453,7 +442,11 @@ export function AssemblerWorkspace() {
           </div>
           <Badge variant="outline" className="gap-1">
             <Sparkles className="h-3 w-3" />
-            {settings.transition === "none" ? "Hard cuts" : settings.transition.replace(/_/g, " ")}
+            {settings.transition === "none"
+              ? "Hard cuts"
+              : settings.transition === "auto"
+                ? "Mixed transitions"
+                : settings.transition.replace(/_/g, " ")}
           </Badge>
         </div>
       </div>
@@ -521,7 +514,7 @@ export function AssemblerWorkspace() {
               type="button"
               variant="outline"
               onClick={handleStopAssembly}
-              className="cursor-pointer shrink-0 border-rose-500/30 text-rose-200 hover:bg-rose-500/10"
+              className="shrink-0 cursor-pointer border-rose-500/30 text-rose-200 hover:bg-rose-500/10"
             >
               <Square className="mr-2 h-4 w-4 fill-current" />
               Stop
@@ -529,24 +522,26 @@ export function AssemblerWorkspace() {
           </div>
 
           {showProgress ? (
-            <div className="space-y-2 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20">
+            <div className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-4">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-amber-200">
                   {job?.message || "Rendering Video Clips..."}
                 </span>
-                <span className="font-bold text-amber-400 bg-amber-500/20 border border-amber-500/30 px-2.5 py-0.5 rounded-md text-sm">
+                <span className="rounded-md border border-amber-500/30 bg-amber-500/20 px-2.5 py-0.5 text-sm font-bold text-amber-400">
                   {Math.round(progressPercent)}% Complete
                 </span>
               </div>
-              <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-950 border border-amber-500/30 p-0.5 shadow-inner">
+              <div className="h-3.5 w-full overflow-hidden rounded-full border border-amber-500/30 bg-slate-950 p-0.5 shadow-inner">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 transition-all duration-300 shadow-[0_0_12px_rgba(245,158,11,0.6)]"
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 shadow-[0_0_12px_rgba(245,158,11,0.6)] transition-all duration-300"
                   style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
                 />
               </div>
               {job?.totalScenes ? (
                 <div className="flex items-center justify-between text-[11px] text-amber-200/70">
-                  <span>Scene {job.currentScene || 0} of {job.totalScenes}</span>
+                  <span>
+                    Scene {job.currentScene || 0} of {job.totalScenes}
+                  </span>
                   <span>{Math.round(progressPercent)}%</span>
                 </div>
               ) : null}
@@ -564,7 +559,7 @@ export function AssemblerWorkspace() {
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <section className="space-y-5 rounded-2xl border border-white/8 bg-card/60 p-5 backdrop-blur-sm">
+        <section className="border-white/8 space-y-5 rounded-2xl border bg-card/60 p-5 backdrop-blur-sm">
           <div className="space-y-1">
             <h2 className="text-lg font-semibold">
               {mode === "project" ? "Local episode project" : "Upload assembly"}
@@ -578,13 +573,14 @@ export function AssemblerWorkspace() {
             </p>
             {isVideoWorkflow && mode === "upload" ? (
               <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                Video clip assembly uses <strong>Episode folder</strong> mode — local clip files on disk.
+                Video clip assembly uses <strong>Episode folder</strong> mode — local clip files on
+                disk.
               </p>
             ) : null}
             {!isVideoWorkflow && mode === "upload" ? (
               <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                For full episodes (100+ images), prefer <strong>Episode folder</strong> mode — it reads
-                files from disk and is much faster.
+                For full episodes (100+ images), prefer <strong>Episode folder</strong> mode — it
+                reads files from disk and is much faster.
               </p>
             ) : null}
           </div>
@@ -630,7 +626,8 @@ export function AssemblerWorkspace() {
                   </p>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Set PROJECT_DATA_DIR in .env so your host folder maps to /data/projects in Docker.
+                    Set PROJECT_DATA_DIR in .env so your host folder maps to /data/projects in
+                    Docker.
                   </p>
                 )}
               </div>
@@ -832,11 +829,101 @@ export function AssemblerWorkspace() {
                     }))
                   }
                 >
+                  <option value="auto">Auto (varied, beat-synced)</option>
                   <option value="none">Static</option>
                   <option value="ken_burns">Ken Burns zoom</option>
                 </select>
               </div>
             ) : null}
+            {!isVideoWorkflow ? (
+              <div className="space-y-2">
+                <Label htmlFor="motionIntensity">
+                  Motion intensity ({settings.motionIntensity.toFixed(2)})
+                </Label>
+                <Input
+                  id="motionIntensity"
+                  type="range"
+                  min={0.5}
+                  max={1.5}
+                  step={0.05}
+                  value={settings.motionIntensity}
+                  disabled={settings.motion === "none"}
+                  onChange={(event) =>
+                    setSettings((current) => ({
+                      ...current,
+                      motionIntensity: Number(event.target.value),
+                      presetId: undefined,
+                    }))
+                  }
+                />
+              </div>
+            ) : null}
+            {!isVideoWorkflow ? (
+              <div className="space-y-2">
+                <Label htmlFor="seed">Variation seed (optional)</Label>
+                <Input
+                  id="seed"
+                  type="number"
+                  value={settings.seed ?? ""}
+                  placeholder="random"
+                  onChange={(event) =>
+                    setSettings((current) => ({
+                      ...current,
+                      seed: event.target.value ? Number(event.target.value) : undefined,
+                      presetId: undefined,
+                    }))
+                  }
+                />
+              </div>
+            ) : null}
+            <div className="flex items-start gap-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+              <input
+                id="narrationProbe"
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-input"
+                checked={settings.narrationProbe}
+                disabled={settings.motion === "none" && settings.transition === "none"}
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    narrationProbe: event.target.checked,
+                    presetId: undefined,
+                  }))
+                }
+              />
+              <div className="space-y-1">
+                <Label htmlFor="narrationProbe" className="font-normal">
+                  Sync edits to narration
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Camera moves land on emphasized words; cuts favor beats and breaths.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+              <input
+                id="retime"
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-input"
+                checked={settings.narrationProbe && settings.retime}
+                disabled={!settings.narrationProbe}
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    retime: event.target.checked,
+                    presetId: undefined,
+                  }))
+                }
+              />
+              <div className="space-y-1">
+                <Label htmlFor="retime" className="font-normal">
+                  Cut on narration breaths
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Snap scene cuts into narration pauses so edits land on silence, not mid-word.
+                </p>
+              </div>
+            </div>
             <div className="space-y-2">
               <Label htmlFor="fps">FPS</Label>
               <Input
@@ -873,7 +960,9 @@ export function AssemblerWorkspace() {
                     onChange={(event) =>
                       setSettings((current) => ({
                         ...current,
-                        sceneRangeStart: event.target.value ? Number(event.target.value) : undefined,
+                        sceneRangeStart: event.target.value
+                          ? Number(event.target.value)
+                          : undefined,
                       }))
                     }
                     placeholder="1"
@@ -943,7 +1032,7 @@ export function AssemblerWorkspace() {
             ) : null}
             <Button
               type="button"
-              className="cursor-pointer snow-glow"
+              className="snow-glow cursor-pointer"
               disabled={isAssembling || !isReadyToAssemble}
               onClick={mode === "project" ? handleAssembleProject : handleAssembleUpload}
             >
@@ -1044,6 +1133,38 @@ export function AssemblerWorkspace() {
                   {assembly.captionsPath ? (
                     <p className="font-mono text-xs text-muted-foreground">
                       Captions: {assembly.captionsPath}
+                    </p>
+                  ) : null}
+                  {assembly.motionProfiles ? (
+                    <p className="text-xs text-muted-foreground">
+                      Moves:{" "}
+                      {assembly.motionProfiles
+                        .map((profile, index) =>
+                          profile
+                            ? `scene ${index + 1} ${formatMoveLabel(profile.kind)} ${profile.amount.toFixed(2)}×${
+                                profile.startFraction !== null
+                                  ? ` land ${Math.round((profile.peakFraction ?? 0.5) * 100)}%`
+                                  : ""
+                              }`
+                            : `scene ${index + 1} static`,
+                        )
+                        .join(" · ")}
+                    </p>
+                  ) : null}
+                  {assembly.transitionProfiles ? (
+                    <p className="text-xs text-muted-foreground">
+                      Cuts:{" "}
+                      {assembly.transitionProfiles
+                        .map((profile) => formatCutLabel(profile.mode, profile.duration))
+                        .join(" · ")}
+                    </p>
+                  ) : null}
+                  {assembly.sceneDurations ? (
+                    <p className="text-xs text-muted-foreground">
+                      Retimed:{" "}
+                      {assembly.sceneDurations
+                        .map((duration, index) => `scene ${index + 1} ${duration.toFixed(1)}s`)
+                        .join(" · ")}
                     </p>
                   ) : null}
                 </div>

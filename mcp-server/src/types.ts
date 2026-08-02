@@ -1,7 +1,13 @@
 export type ImageNaming = "auto" | "timestamp" | "sequential";
-export type MotionMode = "none" | "ken_burns";
+export type MotionMode = "none" | "ken_burns" | "auto";
 export type MediaType = "images" | "videos";
-export type TransitionMode = "none" | "crossfade" | "fade_black" | "wipe_left" | "slide_left";
+export type TransitionMode =
+  | "none"
+  | "crossfade"
+  | "fade_black"
+  | "wipe_left"
+  | "slide_left"
+  | "auto";
 export type QualityPreset = "draft" | "standard" | "high";
 export type SceneSource = "snow_transcriber" | "timeline" | "generic";
 
@@ -49,6 +55,8 @@ export type ProjectAssemblyRequest = {
   height?: number;
   fps?: number;
   motion?: MotionMode;
+  narration_probe?: boolean;
+  retime?: boolean;
   transition?: TransitionMode;
   transition_duration?: number;
   quality?: QualityPreset;

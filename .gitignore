@@ -33,6 +33,7 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 engine/test_episode/
+engine/e2e_tmp/
 engine/__pycache__/
 **/__pycache__/
 output/

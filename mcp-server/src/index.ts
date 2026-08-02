@@ -90,7 +90,10 @@ const projectSchema = z
     videos_dir: z.string().optional().describe("Optional override path to video clips directory"),
     audio_path: z.string().optional().describe("Optional override path to narration audio"),
     output_filename: z.string().default("assembled.mp4").describe("Output MP4 filename"),
-    media_type: z.enum(["images", "videos"]).default("images").describe("Image slideshow or video clips"),
+    media_type: z
+      .enum(["images", "videos"])
+      .default("images")
+      .describe("Image slideshow or video clips"),
     image_naming: z
       .enum(["auto", "timestamp", "sequential"])
       .default("auto")
@@ -98,12 +101,30 @@ const projectSchema = z
     width: z.number().int().min(640).max(3840).default(1920),
     height: z.number().int().min(360).max(2160).default(1080),
     fps: z.number().int().min(24).max(60).default(30),
-    motion: z.enum(["none", "ken_burns"]).default("none").describe("Static or subtle Ken Burns zoom"),
-    transition: z
-      .enum(["none", "crossfade", "fade_black", "wipe_left", "slide_left"])
+    motion: z
+      .enum(["none", "ken_burns", "auto"])
       .default("none")
-      .describe("Scene transition style"),
-    transition_duration: z.number().min(0.1).max(2).default(0.4).describe("Transition length in seconds"),
+      .describe("Static, Ken Burns zoom, or auto: seeded per-scene moves synced to narration"),
+    narration_probe: z
+      .boolean()
+      .default(true)
+      .describe("Sync camera moves and cut types to narration loudness (default true)"),
+    retime: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Snap scene cuts into narration pauses so edits land on silence, not mid-word (default true)",
+      ),
+    transition: z
+      .enum(["none", "crossfade", "fade_black", "wipe_left", "slide_left", "auto"])
+      .default("none")
+      .describe("Scene transition style; auto mixes seeded cuts biased toward narration beats"),
+    transition_duration: z
+      .number()
+      .min(0.1)
+      .max(2)
+      .default(0.4)
+      .describe("Transition length in seconds"),
     quality: z.enum(["draft", "standard", "high"]).default("standard"),
     export_captions: z.boolean().default(false).describe("Write .srt captions alongside MP4"),
     scene_range_start: z.number().int().min(1).optional(),
@@ -139,6 +160,8 @@ server.registerTool(
       height: input.height,
       fps: input.fps,
       motion: input.motion,
+      narration_probe: input.narration_probe,
+      retime: input.retime,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,
@@ -197,6 +220,8 @@ server.registerTool(
       height: input.height,
       fps: input.fps,
       motion: input.motion,
+      narration_probe: input.narration_probe,
+      retime: input.retime,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,

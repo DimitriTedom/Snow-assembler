@@ -4,8 +4,10 @@ from typing import Any, Literal
 
 MediaType = Literal["images", "videos"]
 ImageNaming = Literal["auto", "timestamp", "sequential"]
-MotionMode = Literal["none", "ken_burns"]
-TransitionMode = Literal["none", "crossfade", "fade_black", "wipe_left", "slide_left"]
+MotionMode = Literal["none", "ken_burns", "auto"]
+TransitionMode = Literal[
+    "none", "crossfade", "fade_black", "wipe_left", "slide_left", "auto"
+]
 QualityPreset = Literal["draft", "standard", "high"]
 
 PRESETS: dict[str, dict[str, Any]] = {
@@ -42,6 +44,32 @@ PRESETS: dict[str, dict[str, Any]] = {
         "motion": "ken_burns",
         "transition": "fade_black",
         "transitionDuration": 0.6,
+        "quality": "high",
+        "fps": 30,
+    },
+    "slideshow-natural": {
+        "id": "slideshow-natural",
+        "label": "Slideshow — natural variation",
+        "description": "Seeded per-scene camera moves and mixed transitions, synced to narration emphasis.",
+        "mediaType": "images",
+        "imageNaming": "sequential",
+        "motion": "auto",
+        "transition": "auto",
+        "transitionDuration": 0.5,
+        "motionIntensity": 1.0,
+        "quality": "standard",
+        "fps": 30,
+    },
+    "slideshow-aggressive": {
+        "id": "slideshow-aggressive",
+        "label": "Slideshow — aggressive cuts",
+        "description": "Faster camera moves and punchier beat-aware cuts for high-energy, retention-heavy edits.",
+        "mediaType": "images",
+        "imageNaming": "auto",
+        "motion": "auto",
+        "transition": "auto",
+        "transitionDuration": 0.35,
+        "motionIntensity": 1.35,
         "quality": "high",
         "fps": 30,
     },

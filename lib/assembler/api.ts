@@ -18,6 +18,13 @@ type EngineProjectBody = Partial<ProjectAssemblySettings> & {
   outputFilename?: string;
   image_naming?: ProjectAssemblySettings["imageNaming"];
   imageNaming?: ProjectAssemblySettings["imageNaming"];
+  motion?: ProjectAssemblySettings["motion"];
+  motion_intensity?: number;
+  motionIntensity?: number;
+  seed?: number | null;
+  narration_probe?: boolean;
+  narrationProbe?: boolean;
+  retime?: boolean;
   transition_duration?: number;
   transitionDuration?: number;
   export_captions?: boolean;
@@ -31,21 +38,26 @@ type EngineProjectBody = Partial<ProjectAssemblySettings> & {
 };
 
 const PROJECT_ROOT = (
-  process.env.NEXT_PUBLIC_PROJECT_DATA_ROOT ?? process.env.PROJECT_DATA_ROOT ?? ""
+  process.env.NEXT_PUBLIC_PROJECT_DATA_ROOT ??
+  process.env.PROJECT_DATA_ROOT ??
+  ""
 ).replace(/\\/g, "/");
 
 const getPathMappings = (): Array<{ marker: string; mount: string }> => {
   const envVal = process.env.PATH_MAPPINGS ?? "";
   if (envVal.trim() && envVal.trim().toLowerCase() !== "none") {
-    return envVal.split(",").map(pair => {
-      const [marker, mount] = pair.split("=");
-      return {
-        marker: marker.trim().toLowerCase(),
-        mount: mount.trim()
-      };
-    }).filter(item => item.marker && item.mount);
+    return envVal
+      .split(",")
+      .map((pair) => {
+        const [marker, mount] = pair.split("=");
+        return {
+          marker: marker.trim().toLowerCase(),
+          mount: mount.trim(),
+        };
+      })
+      .filter((item) => item.marker && item.mount);
   }
-  
+
   // Default legacy fallbacks for backward compatibility
   return [
     { marker: "/documents/zenn/", mount: "/data/zenn/" },
@@ -61,7 +73,7 @@ export function toDockerProjectPath(hostPath: string): string {
 
   if (
     normalized.startsWith("/data/projects/") ||
-    mappings.some(m => normalized.startsWith(m.mount))
+    mappings.some((m) => normalized.startsWith(m.mount))
   ) {
     return normalized;
   }
@@ -108,14 +120,16 @@ export function toEngineProjectPayload(settings: EngineProjectBody) {
     videos_dir: resolveEnginePath(settings.videos_dir ?? settings.videosDir),
     media_type: settings.media_type ?? settings.mediaType ?? "images",
     audio_path: resolveEnginePath(settings.audio_path ?? settings.audioPath),
-    output_filename: normalizeOutputFilename(
-      settings.output_filename ?? settings.outputFilename,
-    ),
+    output_filename: normalizeOutputFilename(settings.output_filename ?? settings.outputFilename),
     image_naming: settings.image_naming ?? settings.imageNaming ?? "sequential",
     width: settings.width ?? 1920,
     height: settings.height ?? 1080,
     fps: settings.fps ?? 30,
     motion: settings.motion ?? "none",
+    motion_intensity: settings.motion_intensity ?? settings.motionIntensity ?? 1.0,
+    seed: settings.seed ?? null,
+    narration_probe: settings.narration_probe ?? settings.narrationProbe ?? true,
+    retime: settings.retime ?? true,
     transition: settings.transition ?? "none",
     transition_duration: settings.transition_duration ?? settings.transitionDuration ?? 0.4,
     quality: settings.quality ?? "standard",

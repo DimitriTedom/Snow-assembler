@@ -1,0 +1,271 @@
+"""End-to-end check against a running Snow Assembler engine.
+
+Exercises the real HTTP API (presets, project validation, the jobs endpoint,
+and the multipart upload path) and asserts the narration-aware outputs:
+
+- validation auto-detects timestamp naming
+- same seed -> byte-identical renders (determinism through the full API)
+- introspection fields (motionProfiles, boundaryTones, transitionProfiles,
+  sceneDurations) are returned
+- pause retiming moves the scene-1 cut into the narration pause
+- outputs are H.264 + AAC, and the upload path sets its X-Snow-* headers
+
+Requires the engine to be up:  `npm run engine:up` (or `docker compose up engine --build -d`).
+
+Config (env vars, defaults match the docker-compose dev setup):
+- ENGINE_E2E_URL        engine base URL        (default http://localhost:8001)
+- ENGINE_E2E_HOST_ROOT  host root of /data/projects (default the CRAVE & CONQUER dir)
+- ENGINE_E2E_PROJECT    container project dir  (default /data/projects/Snow-assembler/engine/test_episode)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+BASE = os.getenv("ENGINE_E2E_URL", "http://localhost:8001").rstrip("/")
+HOST_ROOT = Path(
+    os.getenv(
+        "ENGINE_E2E_HOST_ROOT",
+        r"D:\SnowDev\Videos\Youtube\CRAVE & CONQUER",
+    )
+)
+PROJECT_DIR = os.getenv(
+    "ENGINE_E2E_PROJECT",
+    "/data/projects/Snow-assembler/engine/test_episode",
+)
+FIXTURES = HOST_ROOT / PROJECT_DIR.removeprefix("/data/projects/")
+TMP = Path(os.getenv("ENGINE_E2E_TMP", os.path.join(os.path.dirname(__file__), "e2e_tmp")))
+TMP.mkdir(parents=True, exist_ok=True)
+
+failures = []
+
+
+def check(label, condition, detail=""):
+    status = "PASS" if condition else "FAIL"
+    print(f"[{status}] {label}" + (f" — {detail}" if detail and condition else ""))
+    if not condition:
+        failures.append(f"{label}: {detail}")
+
+
+def post_json(path, payload):
+    request = urllib.request.Request(
+        BASE + path,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=180) as response:
+        return json.loads(response.read())
+
+
+def get_json(path):
+    with urllib.request.urlopen(BASE + path, timeout=30) as response:
+        return json.loads(response.read())
+
+
+def poll_job(job_id, timeout=180):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = get_json(f"/assemble/jobs/{job_id}")
+        if job["status"] in ("completed", "failed", "cancelled"):
+            return job
+        time.sleep(1.5)
+    raise TimeoutError(f"job {job_id} did not finish in {timeout}s")
+
+
+def file_md5(path: Path) -> str:
+    digest = hashlib.md5()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def ffprobe_codecs(path: Path) -> dict[str, str]:
+    ffprobe = shutil.which("ffprobe")
+    result = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "stream=codec_type,codec_name",
+         "-of", "default=noprint_wrappers=1", str(path)],
+        capture_output=True, text=True,
+    )
+    codecs: dict[str, str] = {}
+    name = None
+    for line in result.stdout.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key == "codec_name":
+            name = value
+        elif key == "codec_type" and name:
+            codecs[value] = name
+            name = None
+    return codecs
+
+
+def host_path(container_path: str) -> Path:
+    return HOST_ROOT / container_path.removeprefix("/data/projects/")
+
+
+def main() -> int:
+    # 1. presets
+    presets = get_json("/presets")["presets"]
+    preset_ids = [preset["id"] for preset in presets]
+    check("presets include variety presets",
+          "slideshow-natural" in preset_ids and "slideshow-aggressive" in preset_ids,
+          str(preset_ids))
+
+    # 2. validate/project
+    validation = post_json("/validate/project",
+                           {"project_dir": PROJECT_DIR, "media_type": "images", "image_naming": "auto"})
+    check("validation matched all scenes",
+          validation["matchedCount"] == 2 and validation["missingCount"] == 0,
+          json.dumps(validation))
+    check("validation auto-detected timestamp naming",
+          validation["imageNaming"] == "timestamp", validation["imageNaming"])
+    check("validation total duration", validation["totalDuration"] == 5.0,
+          str(validation["totalDuration"]))
+
+    # 3. assemble via jobs, same seed twice -> byte-identical
+    base_payload = {
+        "project_dir": PROJECT_DIR,
+        "media_type": "images",
+        "image_naming": "auto",
+        "width": 1280,
+        "height": 720,
+        "fps": 24,
+        "motion": "auto",
+        "motion_intensity": 1.0,
+        "seed": 42,
+        "narration_probe": True,
+        "retime": True,
+        "transition": "auto",
+        "transition_duration": 0.4,
+        "quality": "draft",
+        "export_captions": False,
+    }
+
+    outputs: list[Path] = []
+    results: list[dict] = []
+    for index in (1, 2):
+        payload = dict(base_payload, output_filename=f"e2e_seed42_run{index}.mp4")
+        started = post_json("/assemble/jobs", payload)
+        job = poll_job(started["jobId"])
+        check(f"job {index} completed", job["status"] == "completed",
+              job.get("error") or job.get("message"))
+        result = job["result"] or {}
+        check(f"job {index} result has outputPath", bool(result.get("outputPath")),
+              str(result))
+        if result.get("outputPath"):
+            outputs.append(host_path(result["outputPath"]))
+            results.append(result)
+
+    for index, path in enumerate(outputs, start=1):
+        check(f"run {index} output exists on host",
+              path.exists() and path.stat().st_size > 1000, str(path))
+
+    if len(outputs) == 2:
+        check("same seed is byte-identical", file_md5(outputs[0]) == file_md5(outputs[1]),
+              f"{file_md5(outputs[0])} vs {file_md5(outputs[1])}")
+
+    if results:
+        first = results[0]
+        check("result introspection: motionProfiles",
+              len(first.get("motionProfiles") or []) == 2,
+              json.dumps(first.get("motionProfiles")))
+        check("result introspection: boundaryTones",
+              len(first.get("boundaryTones") or []) == 1,
+              str(first.get("boundaryTones")))
+        check("result introspection: transitionProfiles",
+              len(first.get("transitionProfiles") or []) == 1,
+              str(first.get("transitionProfiles")))
+        scene_durations = first.get("sceneDurations")
+        check("result introspection: sceneDurations present",
+              scene_durations is not None, str(scene_durations))
+        if scene_durations:
+            check("retime snapped boundary into pause", scene_durations[0] > 2.0,
+                  str(scene_durations))
+            check("retimed durations sum to timeline",
+                  sum(scene_durations) == 5.0, str(scene_durations))
+
+    if outputs:
+        codecs = ffprobe_codecs(outputs[0])
+        check("output codecs h264+aac",
+              codecs.get("video") == "h264" and codecs.get("audio") == "aac",
+              str(codecs))
+
+    # 4. upload endpoint (multipart) exercises Form fields incl. narration_probe/retime
+    boundary = "----snow-e2e-" + uuid.uuid4().hex
+    parts: list[bytes] = []
+
+    def add_field(name, value):
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
+        )
+
+    def add_file(name, filename, content_type, data):
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\n"
+            f"Content-Type: {content_type}\r\n\r\n".encode() + data + b"\r\n"
+        )
+
+    add_field("width", "1280")
+    add_field("height", "720")
+    add_field("fps", "24")
+    add_field("motion", "auto")
+    add_field("transition", "auto")
+    add_field("quality", "draft")
+    add_field("seed", "7")
+    add_field("narration_probe", "true")
+    add_field("retime", "true")
+    add_field("output_filename", "upload_e2e.mp4")
+    add_file("scenes_json", "scenes.json", "application/json", (FIXTURES / "scenes.json").read_bytes())
+    add_file("narration", "narration.wav", "audio/wav", (FIXTURES / "narration.wav").read_bytes())
+    add_file("images", "0000_test.png", "image/png", (FIXTURES / "images" / "0000_test.png").read_bytes())
+    add_file("images", "0002_test.png", "image/png", (FIXTURES / "images" / "0002_test.png").read_bytes())
+    body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+
+    request = urllib.request.Request(
+        BASE + "/assemble/images/upload",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    upload_out = TMP / "upload_e2e.mp4"
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            upload_out.write_bytes(response.read())
+            headers = {key.lower(): value for key, value in response.headers.items()}
+        check("upload returned a file", upload_out.stat().st_size > 1000,
+              str(upload_out.stat().st_size))
+        check("upload sets X-Snow-Scene-Count", headers.get("x-snow-scene-count") == "2",
+              str(headers.get("x-snow-scene-count")))
+        check("upload sets X-Snow-Total-Duration", headers.get("x-snow-total-duration") == "5.0",
+              str(headers.get("x-snow-total-duration")))
+        upload_codecs = ffprobe_codecs(upload_out)
+        check("upload output codecs h264+aac",
+              upload_codecs.get("video") == "h264" and upload_codecs.get("audio") == "aac",
+              str(upload_codecs))
+    except urllib.error.HTTPError as error:
+        check("upload succeeded", False, f"HTTP {error.code}: {error.read()[:400]}")
+
+    print()
+    if failures:
+        print(f"E2E FAILED: {len(failures)} failure(s)")
+        for failure in failures:
+            print(" -", failure)
+        return 1
+    print("E2E OK: all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

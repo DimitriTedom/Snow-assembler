@@ -1,7 +1,13 @@
 export type ImageNaming = "auto" | "timestamp" | "sequential";
-export type MotionMode = "none" | "ken_burns";
+export type MotionMode = "none" | "ken_burns" | "auto";
 export type MediaType = "images" | "videos";
-export type TransitionMode = "none" | "crossfade" | "fade_black" | "wipe_left" | "slide_left";
+export type TransitionMode =
+  | "none"
+  | "crossfade"
+  | "fade_black"
+  | "wipe_left"
+  | "slide_left"
+  | "auto";
 export type QualityPreset = "draft" | "standard" | "high";
 export type WorkflowMode = "slideshow" | "video-clips";
 export type SceneSource = "snow_transcriber" | "timeline" | "generic";
@@ -36,6 +42,15 @@ export type AssemblyResult = {
   totalDuration: number;
   outputPath: string;
   captionsPath?: string | null;
+  motionProfiles?: Array<{
+    kind: string;
+    amount: number;
+    startFraction: number | null;
+    peakFraction: number | null;
+  } | null>;
+  boundaryTones?: boolean[];
+  transitionProfiles?: Array<{ mode: string; duration: number }>;
+  sceneDurations?: number[] | null;
 };
 
 export type AssemblyPreset = {
@@ -47,6 +62,7 @@ export type AssemblyPreset = {
   motion: MotionMode;
   transition: TransitionMode;
   transitionDuration: number;
+  motionIntensity?: number;
   quality: QualityPreset;
   fps: number;
 };
@@ -64,6 +80,10 @@ export type ProjectAssemblySettings = {
   height: number;
   fps: number;
   motion: MotionMode;
+  motionIntensity: number;
+  seed?: number;
+  narrationProbe: boolean;
+  retime: boolean;
   transition: TransitionMode;
   transitionDuration: number;
   quality: QualityPreset;

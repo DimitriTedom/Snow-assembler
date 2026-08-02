@@ -20,6 +20,8 @@
     "mcp:dev": "npm run dev --prefix mcp-server",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "test": "node node_modules/vitest/vitest.mjs run",
+    "test:watch": "node node_modules/vitest/vitest.mjs",
     "postinstall": "node scripts/run-prisma.mjs generate",
     "db:generate": "node scripts/run-prisma.mjs generate",
     "db:migrate": "node scripts/run-prisma.mjs migrate dev",
@@ -63,6 +65,7 @@
     "prettier-plugin-tailwindcss": "^0.7.2",
     "prisma": "^6.17.1",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.1.10"
   }
 }

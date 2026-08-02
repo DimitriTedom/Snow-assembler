@@ -88,7 +88,11 @@ class ProjectAssemblyRequest(BaseModel):
     width: int = Field(default=1920, ge=640, le=3840)
     height: int = Field(default=1080, ge=360, le=2160)
     fps: int = Field(default=30, ge=24, le=60)
-    motion: Literal["none", "ken_burns"] = "none"
+    motion: Literal["none", "ken_burns", "auto"] = "none"
+    motion_intensity: float = Field(default=1.0, ge=0.3, le=3.0)
+    seed: int | None = None
+    narration_probe: bool = True
+    retime: bool = True
     transition: TransitionMode = "none"
     transition_duration: float = Field(default=0.4, ge=0.1, le=2.0)
     quality: QualityPreset = "standard"
@@ -129,6 +133,10 @@ class AssemblyResponse(BaseModel):
     outputPath: str
     captionsPath: str | None = None
     downloadUrl: str | None = None
+    motionProfiles: list[dict | None] | None = None
+    boundaryTones: list[bool] | None = None
+    transitionProfiles: list[dict] | None = None
+    sceneDurations: list[float] | None = None
 
 
 def apply_preset(request: ProjectAssemblyRequest) -> ProjectAssemblyRequest:
@@ -136,17 +144,18 @@ def apply_preset(request: ProjectAssemblyRequest) -> ProjectAssemblyRequest:
         return request
 
     preset = get_preset(request.preset_id)
-    return request.model_copy(
-        update={
-            "media_type": preset.get("mediaType", request.media_type),
-            "image_naming": preset.get("imageNaming", request.image_naming),
-            "motion": preset.get("motion", request.motion),
-            "transition": preset.get("transition", request.transition),
-            "transition_duration": preset.get("transitionDuration", request.transition_duration),
-            "quality": preset.get("quality", request.quality),
-            "fps": preset.get("fps", request.fps),
-        }
-    )
+    updates: dict = {
+        "media_type": preset.get("mediaType", request.media_type),
+        "image_naming": preset.get("imageNaming", request.image_naming),
+        "motion": preset.get("motion", request.motion),
+        "transition": preset.get("transition", request.transition),
+        "transition_duration": preset.get("transitionDuration", request.transition_duration),
+        "quality": preset.get("quality", request.quality),
+        "fps": preset.get("fps", request.fps),
+    }
+    if "motionIntensity" in preset:
+        updates["motion_intensity"] = preset["motionIntensity"]
+    return request.model_copy(update=updates)
 
 
 def filter_assets_by_range(assets, scene_range_start: int | None, scene_range_end: int | None):
@@ -388,6 +397,10 @@ def _assemble_images_project(
         height=request.height,
         fps=request.fps,
         motion=request.motion,
+        motion_intensity=request.motion_intensity,
+        seed=request.seed,
+        narration_probe=request.narration_probe,
+        retime=request.retime,
         transition=request.transition,
         transition_duration=request.transition_duration,
         quality=request.quality,
@@ -407,6 +420,10 @@ def _assemble_images_project(
         totalDuration=result.total_duration,
         outputPath=str(result.output_path),
         captionsPath=captions_path,
+        motionProfiles=result.motion_profiles,
+        boundaryTones=result.boundary_tones,
+        transitionProfiles=result.transition_profiles,
+        sceneDurations=result.scene_durations,
     )
 
 
@@ -466,6 +483,9 @@ def _assemble_videos_project(
         transition=request.transition,
         transition_duration=request.transition_duration,
         quality=request.quality,
+        seed=request.seed,
+        narration_probe=request.narration_probe,
+        retime=request.retime,
         on_progress=on_progress,
     )
     cleanup_temp_dir(result.temp_dir)
@@ -482,6 +502,9 @@ def _assemble_videos_project(
         totalDuration=result.total_duration,
         outputPath=str(result.output_path),
         captionsPath=captions_path,
+        boundaryTones=result.boundary_tones,
+        transitionProfiles=result.transition_profiles,
+        sceneDurations=result.scene_durations,
     )
 
 
@@ -534,7 +557,11 @@ async def assemble_images_upload(
     width: int = Form(1920),
     height: int = Form(1080),
     fps: int = Form(30),
-    motion: Literal["none", "ken_burns"] = Form("none"),
+    motion: Literal["none", "ken_burns", "auto"] = Form("none"),
+    motion_intensity: float = Form(1.0),
+    seed: int | None = Form(None),
+    narration_probe: bool = Form(True),
+    retime: bool = Form(True),
     transition: TransitionMode = Form("none"),
     transition_duration: float = Form(0.4),
     quality: QualityPreset = Form("standard"),
@@ -578,6 +605,10 @@ async def assemble_images_upload(
             height=height,
             fps=fps,
             motion=motion,
+            motion_intensity=motion_intensity,
+            seed=seed,
+            narration_probe=narration_probe,
+            retime=retime,
             transition=transition,
             transition_duration=transition_duration,
             quality=quality,
