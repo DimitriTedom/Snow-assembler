@@ -51,6 +51,7 @@ export type AssemblyResult = {
   boundaryTones?: boolean[];
   transitionProfiles?: Array<{ mode: string; duration: number }>;
   sceneDurations?: number[] | null;
+  cutAheadOffsets?: number[] | null;
 };
 
 export type AssemblyPreset = {
@@ -63,6 +64,8 @@ export type AssemblyPreset = {
   transition: TransitionMode;
   transitionDuration: number;
   motionIntensity?: number;
+  grade?: number;
+  letterbox?: boolean;
   quality: QualityPreset;
   fps: number;
 };
@@ -84,6 +87,10 @@ export type ProjectAssemblySettings = {
   seed?: number;
   narrationProbe: boolean;
   retime: boolean;
+  cutAhead: boolean;
+  cutAheadMax: number;
+  grade: number;
+  letterbox: boolean;
   transition: TransitionMode;
   transitionDuration: number;
   quality: QualityPreset;

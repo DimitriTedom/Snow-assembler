@@ -115,6 +115,30 @@ const projectSchema = z
       .describe(
         "Snap scene cuts into narration pauses so edits land on silence, not mid-word (default true)",
       ),
+    cut_ahead: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Push beat cuts a beat early (L-cut) so the next image appears just before its line lands (default true)",
+      ),
+    cut_ahead_max: z
+      .number()
+      .min(0.1)
+      .max(0.6)
+      .default(0.35)
+      .describe("Maximum lead in seconds for L-cut pacing"),
+    grade: z
+      .number()
+      .min(0)
+      .max(1)
+      .default(0)
+      .describe(
+        "Post grade strength in [0, 1]: vignette, seeded film grain and a contrast/saturation lift (0 = off)",
+      ),
+    letterbox: z
+      .boolean()
+      .default(false)
+      .describe("Add cinema bars on top and bottom of every scene"),
     transition: z
       .enum(["none", "crossfade", "fade_black", "wipe_left", "slide_left", "auto"])
       .default("none")
@@ -162,6 +186,10 @@ server.registerTool(
       motion: input.motion,
       narration_probe: input.narration_probe,
       retime: input.retime,
+      cut_ahead: input.cut_ahead,
+      cut_ahead_max: input.cut_ahead_max,
+      grade: input.grade,
+      letterbox: input.letterbox,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,
@@ -222,6 +250,10 @@ server.registerTool(
       motion: input.motion,
       narration_probe: input.narration_probe,
       retime: input.retime,
+      cut_ahead: input.cut_ahead,
+      cut_ahead_max: input.cut_ahead_max,
+      grade: input.grade,
+      letterbox: input.letterbox,
       transition: input.transition,
       transition_duration: input.transition_duration,
       quality: input.quality,

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCutLabel, formatDuration, formatMoveLabel, formatPhase } from "./labels";
+import {
+  formatCutAheadLabel,
+  formatCutLabel,
+  formatDuration,
+  formatGradeLabel,
+  formatMoveLabel,
+  formatPhase,
+} from "./labels";
 
 describe("formatDuration", () => {
   it("formats seconds as m + s", () => {
@@ -41,6 +48,23 @@ describe("formatCutLabel", () => {
 
   it("falls back to humanized mode names", () => {
     expect(formatCutLabel("fade_white", 0.5)).toBe("fade white 0.50s");
+  });
+});
+
+describe("formatCutAheadLabel", () => {
+  it("formats a lead in seconds", () => {
+    expect(formatCutAheadLabel(0)).toBe("lead 0.00s");
+    expect(formatCutAheadLabel(0.2)).toBe("lead 0.20s");
+    expect(formatCutAheadLabel(0.346)).toBe("lead 0.35s");
+  });
+});
+
+describe("formatGradeLabel", () => {
+  it("labels grade strength buckets", () => {
+    expect(formatGradeLabel(0)).toBe("Off");
+    expect(formatGradeLabel(0.2)).toBe("Subtle");
+    expect(formatGradeLabel(0.55)).toBe("Moderate");
+    expect(formatGradeLabel(0.8)).toBe("Cinematic");
   });
 });
 

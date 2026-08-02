@@ -32,6 +32,23 @@ export function formatCutLabel(mode: string, duration: number) {
   return mode === "none" ? label : `${label} ${duration.toFixed(2)}s`;
 }
 
+export function formatCutAheadLabel(seconds: number) {
+  return `lead ${seconds.toFixed(2)}s`;
+}
+
+export function formatGradeLabel(value: number) {
+  if (value <= 0) {
+    return "Off";
+  }
+  if (value < 0.4) {
+    return "Subtle";
+  }
+  if (value < 0.7) {
+    return "Moderate";
+  }
+  return "Cinematic";
+}
+
 export function formatPhase(phase: string) {
   switch (phase) {
     case "rendering_clips":

@@ -104,6 +104,7 @@ When `motion="auto"` or `transition="auto"` and an audio track is supplied, the 
 - `emphasis_in(scene_start, scene_end)` returns the normalized position (0..1) of the scene's loudest moment. Constant/flat scenes fall back to the scene midpoint so the camera still moves.
 - `boundary_tone(prev_end, next_start)` compares the loudness just before a cut with just after it. A large onset → hard cut (or a faster wipe on a beat); a small onset → dissolve on a breath.
 - `retimed_boundaries(boundaries)` finds the longest quiet run near each scene boundary and snaps the cut to its center — cutting on the breath, not mid-word. The snapped gaps still sum to the same total, so the video length never changes.
+- **Cut-ahead pacing** (`cut_ahead`, default `True`; `cut_ahead_max`, default `0.35`): beat cuts (hard `boundary_tones` that were *not* snapped onto a pause) lead the narration by a seeded `0.1–cut_ahead_max` seconds — an L-cut push where the next image appears just before its line lands. Breath cuts and un-probed edits stay put, and every scene keeps ≥ `0.5s`. Like retiming, the leads sum to zero overall, so length is unchanged.
 
 `assemble.py` feeds the probe into the variety system:
 
@@ -113,6 +114,15 @@ When `motion="auto"` or `transition="auto"` and an audio track is supplied, the 
 - The probe is **non-fatal**: if the track can't be decoded, the engine degrades to un-biased random variety. Same seed still reproduces once inputs (audio included) match.
 - `narration_probe` (bool, default `True`) disables the probe entirely when `False`: no emphasis timing, no beat bias, and no pause retiming. `retime` requires `narration_probe`.
 
+### Post grade
+
+A final per-scene grade makes the render read as filmed rather than synthetic:
+
+- `grade` (float, default `0.0`, clamped `0..1`) scales a subtle post look: `eq` contrast/saturation lift, a `vignette`, and `noise` film grain. Grain is seeded from the run seed (`all_seed`, per scene), so same seed + inputs → byte-identical frames. `0.0` appends no filters at all, so existing renders are untouched.
+- `letterbox` (bool, default `False`) adds cinema bars on top and bottom via `pad`, growing the frame height by 25% (bar height is `round(height * 0.125)` per side; even input heights stay even for `yuv420p`).
+
+The grade chain is built by `build_grade_filter(width, height, *, grade, letterbox, seed)` in `engine/assemble.py` and appended to each scene's motion filter graph in `image_to_clip` / `video_to_clip` (order: `eq` → `vignette` → `noise` → `pad`). Because every clip gets the same grade, transitions remain consistent and the concat/xfade paths never see resolution mismatches.
+
 ### Introspection
 
 `AssemblyResult` now carries what was actually chosen, so renders are explainable:
@@ -120,7 +130,8 @@ When `motion="auto"` or `transition="auto"` and an audio track is supplied, the 
 - `motion_profiles` — one entry per scene (`kind`, `amount`, `startFraction`, `peakFraction`) or `None` for static.
 - `boundary_tones` — per-cut `True` (beat or snapped pause) / `False` (breath), or `None` when probing was off.
 - `transition_profiles` — per-cut `mode` + applied `duration`.
-- `scene_durations` — effective per-scene durations when pause retiming moved cuts (else `None`).
+- `scene_durations` — effective per-scene durations when pause retiming and/or cut-ahead moved cuts (else `None`).
+- `cut_ahead_offsets` — per-cut seconds the visual leads the narration (`0.0` = on the line), `None` when no L-cuts applied.
 
 `concat_clips` returns the transition profiles it applied; `MotionProfile` / `TransitionProfile` both expose `to_dict()` for serialization. The UI shows a compact "Moves: … · Cuts: … · Retimed: …" summary after each render.
 
@@ -128,10 +139,11 @@ When `motion="auto"` or `transition="auto"` and an audio track is supplied, the 
 
 `engine/presets.py` (and its mirror `lib/assembler/presets.ts`) map preset ids to defaults. The two variety presets:
 
-- `slideshow-natural` — `motion=auto`, `transition=auto`, `motionIntensity=1.0`, standard quality. Default for the image slideshow workflow.
-- `slideshow-aggressive` — `motion=auto`, `transition=auto`, `motionIntensity=1.35`, high quality.
+- `slideshow-natural` — `motion=auto`, `transition=auto`, `motionIntensity=1.0`, `grade=0.3`, standard quality. Default for the image slideshow workflow.
+- `slideshow-aggressive` — `motion=auto`, `transition=auto`, `motionIntensity=1.35`, `grade=0.4`, high quality.
+- `slideshow-cinematic` — `motion=ken_burns`, `transition=fade_black`, `grade=0.6`, high quality.
 
-Presets can carry an optional `motionIntensity`; `apply_preset` in `main.py` applies it to the request.
+Presets can carry optional `motionIntensity`, `grade`, and `letterbox`; `apply_preset` in `main.py` applies them to the request.
 
 ## Adding a new camera move
 
@@ -149,7 +161,7 @@ Presets can carry an optional `motionIntensity`; `apply_preset` in `main.py` app
 
 ## Testing
 
-The engine has a pytest suite in `engine/tests/` covering the pure logic (scenes parsing, motion/transition profiles, audio probe + pause retiming, asset matching) plus FFmpeg integration renders (episode assembly, determinism, codec output).
+The engine has a pytest suite in `engine/tests/` covering the pure logic (scenes parsing, motion/transition profiles, audio probe + pause retiming + cut-ahead pacing, the post-grade filter chain, asset matching) plus FFmpeg integration renders (episode assembly, determinism, codec output, grade/letterbox).
 
 ```bash
 cd engine
@@ -184,3 +196,5 @@ Manual smoke path (useful when iterating on FFmpeg filters):
 4. Verify determinism by rendering the same seed twice and comparing file hashes (keep the narration file stable — it feeds the probe).
 5. To sanity-check the narration probe itself, generate a burst-y track (`sine` + `volume` enable windows), then assert `emphasis_in` lands inside the loud window and `boundary_tone` is `True` at a quiet→loud boundary.
 6. To sanity-check pause retiming, add quiet windows straddling a scene boundary, then assert `retimed_boundaries` snapped that boundary to the pause center and `AssemblyResult.scene_durations` reflects it (while the total still sums to the timeline length).
+7. To sanity-check cut-ahead pacing, render with `retime=False` and a narration whose quiet window ends exactly on a scene boundary (a hard onset there). The beat boundary should come back with a positive `AssemblyResult.cut_ahead_offsets` entry, and `scene_durations` should still sum to the timeline.
+8. To sanity-check the post grade, render once with `grade=0.6` and once with `grade=0` (same seed): outputs must differ, the graded render must still be H.264/AAC, and two `grade=0.8` renders with the same seed must match byte-for-byte (seeded grain). With `letterbox=True`, `ffprobe` should report the frame 25% taller.

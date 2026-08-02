@@ -93,6 +93,10 @@ class ProjectAssemblyRequest(BaseModel):
     seed: int | None = None
     narration_probe: bool = True
     retime: bool = True
+    cut_ahead: bool = True
+    cut_ahead_max: float = Field(default=0.35, ge=0.1, le=0.6)
+    grade: float = Field(default=0.0, ge=0.0, le=1.0)
+    letterbox: bool = False
     transition: TransitionMode = "none"
     transition_duration: float = Field(default=0.4, ge=0.1, le=2.0)
     quality: QualityPreset = "standard"
@@ -137,6 +141,7 @@ class AssemblyResponse(BaseModel):
     boundaryTones: list[bool] | None = None
     transitionProfiles: list[dict] | None = None
     sceneDurations: list[float] | None = None
+    cutAheadOffsets: list[float] | None = None
 
 
 def apply_preset(request: ProjectAssemblyRequest) -> ProjectAssemblyRequest:
@@ -155,6 +160,10 @@ def apply_preset(request: ProjectAssemblyRequest) -> ProjectAssemblyRequest:
     }
     if "motionIntensity" in preset:
         updates["motion_intensity"] = preset["motionIntensity"]
+    if "grade" in preset:
+        updates["grade"] = preset["grade"]
+    if "letterbox" in preset:
+        updates["letterbox"] = preset["letterbox"]
     return request.model_copy(update=updates)
 
 
@@ -401,6 +410,10 @@ def _assemble_images_project(
         seed=request.seed,
         narration_probe=request.narration_probe,
         retime=request.retime,
+        cut_ahead=request.cut_ahead,
+        cut_ahead_max=request.cut_ahead_max,
+        grade=request.grade,
+        letterbox=request.letterbox,
         transition=request.transition,
         transition_duration=request.transition_duration,
         quality=request.quality,
@@ -424,6 +437,7 @@ def _assemble_images_project(
         boundaryTones=result.boundary_tones,
         transitionProfiles=result.transition_profiles,
         sceneDurations=result.scene_durations,
+        cutAheadOffsets=result.cut_ahead_offsets,
     )
 
 
@@ -486,6 +500,10 @@ def _assemble_videos_project(
         seed=request.seed,
         narration_probe=request.narration_probe,
         retime=request.retime,
+        cut_ahead=request.cut_ahead,
+        cut_ahead_max=request.cut_ahead_max,
+        grade=request.grade,
+        letterbox=request.letterbox,
         on_progress=on_progress,
     )
     cleanup_temp_dir(result.temp_dir)
@@ -505,6 +523,7 @@ def _assemble_videos_project(
         boundaryTones=result.boundary_tones,
         transitionProfiles=result.transition_profiles,
         sceneDurations=result.scene_durations,
+        cutAheadOffsets=result.cut_ahead_offsets,
     )
 
 
@@ -562,6 +581,10 @@ async def assemble_images_upload(
     seed: int | None = Form(None),
     narration_probe: bool = Form(True),
     retime: bool = Form(True),
+    cut_ahead: bool = Form(True),
+    cut_ahead_max: float = Form(0.35),
+    grade: float = Form(0.0),
+    letterbox: bool = Form(False),
     transition: TransitionMode = Form("none"),
     transition_duration: float = Form(0.4),
     quality: QualityPreset = Form("standard"),
@@ -609,6 +632,10 @@ async def assemble_images_upload(
             seed=seed,
             narration_probe=narration_probe,
             retime=retime,
+            cut_ahead=cut_ahead,
+            cut_ahead_max=cut_ahead_max,
+            grade=grade,
+            letterbox=letterbox,
             transition=transition,
             transition_duration=transition_duration,
             quality=quality,

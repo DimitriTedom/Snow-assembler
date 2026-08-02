@@ -25,6 +25,12 @@ type EngineProjectBody = Partial<ProjectAssemblySettings> & {
   narration_probe?: boolean;
   narrationProbe?: boolean;
   retime?: boolean;
+  cut_ahead?: boolean;
+  cutAhead?: boolean;
+  cut_ahead_max?: number;
+  cutAheadMax?: number;
+  grade?: number;
+  letterbox?: boolean;
   transition_duration?: number;
   transitionDuration?: number;
   export_captions?: boolean;
@@ -130,6 +136,10 @@ export function toEngineProjectPayload(settings: EngineProjectBody) {
     seed: settings.seed ?? null,
     narration_probe: settings.narration_probe ?? settings.narrationProbe ?? true,
     retime: settings.retime ?? true,
+    cut_ahead: settings.cut_ahead ?? settings.cutAhead ?? true,
+    cut_ahead_max: settings.cut_ahead_max ?? settings.cutAheadMax ?? 0.35,
+    grade: settings.grade ?? 0.0,
+    letterbox: settings.letterbox ?? false,
     transition: settings.transition ?? "none",
     transition_duration: settings.transition_duration ?? settings.transitionDuration ?? 0.4,
     quality: settings.quality ?? "standard",

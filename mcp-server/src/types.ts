@@ -40,6 +40,7 @@ export type AssemblyResult = {
   totalDuration: number;
   outputPath: string;
   captionsPath?: string | null;
+  cutAheadOffsets?: number[] | null;
 };
 
 export type ProjectAssemblyRequest = {
@@ -57,6 +58,10 @@ export type ProjectAssemblyRequest = {
   motion?: MotionMode;
   narration_probe?: boolean;
   retime?: boolean;
+  cut_ahead?: boolean;
+  cut_ahead_max?: number;
+  grade?: number;
+  letterbox?: boolean;
   transition?: TransitionMode;
   transition_duration?: number;
   quality?: QualityPreset;

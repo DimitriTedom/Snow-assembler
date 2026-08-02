@@ -131,6 +131,36 @@ def ffprobe_codecs(path: Path) -> dict[str, str]:
     return codecs
 
 
+def ffprobe_dimensions(path: Path) -> tuple[int, int]:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return 0, 0
+    result = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=s=x:p=0",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    line = result.stdout.strip()
+    if "x" not in line:
+        return 0, 0
+    try:
+        width, height = line.split("x")
+        return int(width), int(height)
+    except ValueError:
+        return 0, 0
+
+
 def file_md5(path: Path) -> str:
     digest = hashlib.md5()
     with open(path, "rb") as handle:

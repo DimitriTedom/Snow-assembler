@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import random
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -15,6 +17,10 @@ from videos import VideoAsset
 
 ProgressCallback = Callable[[int, int, str], None] | None
 
+# Cut-ahead pacing (L-cuts): how far a beat cut may lead the narration line.
+_CUT_AHEAD_MIN = 0.1
+_CUT_AHEAD_MAX = 0.35
+
 
 @dataclass(frozen=True)
 class AssemblyResult:
@@ -27,6 +33,7 @@ class AssemblyResult:
     boundary_tones: list[bool] | None = None
     transition_profiles: list[dict] | None = None
     scene_durations: list[float] | None = None
+    cut_ahead_offsets: list[float] | None = None
 
 
 def build_scale_filter(
@@ -37,6 +44,49 @@ def build_scale_filter(
     fps: int,
 ) -> str:
     return build_motion_filter(width, height, motion_profile, duration, fps)
+
+
+def build_grade_filter(
+    width: int,
+    height: int,
+    *,
+    grade: float = 0.0,
+    letterbox: bool = False,
+    seed: int | None = None,
+) -> str:
+    """Post-grade filter chain for the ``grade``/``letterbox`` settings.
+
+    Empty string when nothing is requested, so existing renders stay untouched
+    (and stay byte-identical for determinism). ``grade`` in [0, 1] scales a
+    subtle vignette, film grain and a gentle contrast/saturation lift; the
+    grain is seeded so two runs with the same seed render identical frames.
+    ``letterbox`` adds cinema bars on top and bottom, growing the frame height
+    by 25%.
+    """
+    if grade <= 0 and not letterbox:
+        return ""
+    parts: list[str] = []
+    if grade > 0:
+        strength = min(1.0, max(0.0, grade))
+        parts.append(
+            f"eq=contrast={1.0 + 0.12 * strength:.3f}:"
+            f"saturation={1.0 + 0.08 * strength:.3f}"
+        )
+        parts.append(
+            f"vignette=angle={math.pi / 5.0 * (0.5 + 0.6 * strength):.5f}"
+        )
+        grain = int(strength * 10 + 0.5)
+        if grain > 0:
+            noise = f"noise=alls={grain}:allf=t"
+            if seed is not None:
+                noise += f":all_seed={seed}"
+            parts.append(noise)
+    if letterbox:
+        bar = max(1, round(height * 0.125))
+        parts.append(
+            f"pad=w={width}:h={height + 2 * bar}:x=0:y={bar}:color=black"
+        )
+    return ",".join(parts)
 
 
 def image_to_clip(
@@ -50,9 +100,17 @@ def image_to_clip(
     motion_profile: MotionProfile | None = None,
     quality: QualityPreset = "standard",
     duration: float | None = None,
+    grade: float = 0.0,
+    letterbox: bool = False,
+    grade_seed: int | None = None,
 ) -> None:
     duration = asset.scene.duration if duration is None else duration
     video_filter = build_scale_filter(width, height, motion_profile, duration, fps)
+    grade_filter = build_grade_filter(
+        width, height, grade=grade, letterbox=letterbox, seed=grade_seed
+    )
+    if grade_filter:
+        video_filter = f"{video_filter},{grade_filter}"
 
     command = [
         ffmpeg,
@@ -89,9 +147,17 @@ def video_to_clip(
     fps: int,
     quality: QualityPreset = "standard",
     duration: float | None = None,
+    grade: float = 0.0,
+    letterbox: bool = False,
+    grade_seed: int | None = None,
 ) -> None:
     duration = asset.scene.duration if duration is None else duration
     video_filter = build_scale_filter(width, height, None, duration, fps)
+    grade_filter = build_grade_filter(
+        width, height, grade=grade, letterbox=letterbox, seed=grade_seed
+    )
+    if grade_filter:
+        video_filter = f"{video_filter},{grade_filter}"
 
     command = [
         ffmpeg,
@@ -197,6 +263,93 @@ def _retimed_plan(
     return durations, snapped
 
 
+def _cut_ahead_boundaries(
+    base: list[float],
+    *,
+    total: float,
+    boundary_tones: list[bool] | None,
+    snapped: list[bool] | None,
+    seed: int | None,
+    max_shift: float = _CUT_AHEAD_MAX,
+    min_hold: float = 0.5,
+) -> tuple[list[float], list[float]]:
+    """Move beat boundaries slightly earlier than the narration (L-cut push).
+
+    ``base`` holds the narration-synced cut points (nominal scene ends, or the
+    retimed ones). Beat boundaries — hard ``boundary_tones`` that were *not*
+    snapped onto a pause — lead the narration by a seeded amount in
+    [``_CUT_AHEAD_MIN``, ``max_shift``], so the next image appears just before
+    its line lands. Breath cuts and un-probed edits stay put. Each scene keeps
+    at least ``min_hold`` seconds.
+
+    Returns ``(shifted, offsets)``: the effective cut points and, per boundary,
+    how many seconds the visual leads the narration (0.0 when it does not).
+    """
+    if not base:
+        return [], []
+    rng = random.Random(seed)
+    shifted: list[float] = []
+    offsets: list[float] = []
+    prev = 0.0
+    for index, boundary in enumerate(base):
+        eligible = boundary_tones is not None and bool(boundary_tones[index])
+        if eligible and snapped:
+            eligible = not snapped[index]
+        lead = round(rng.uniform(_CUT_AHEAD_MIN, max_shift), 3) if eligible else 0.0
+        point = max(boundary - lead, prev + min_hold)
+        point = min(point, total - min_hold)
+        shifted.append(round(point, 3))
+        offsets.append(max(0.0, round(boundary - point, 3)))
+        prev = point
+    return shifted, offsets
+
+
+def _apply_cut_ahead(
+    probe: NarrationProbe | None,
+    assets,
+    *,
+    effective_durations: list[float] | None,
+    boundary_tones: list[bool] | None,
+    snapped: list[bool] | None,
+    cut_ahead: bool,
+    seed: int | None,
+    total: float,
+    cut_ahead_max: float,
+) -> tuple[list[float] | None, list[float] | None]:
+    """Return ``(durations, offsets)`` after L-cut pacing, if it applies.
+
+    Beat cuts are pushed a seeded amount earlier than the narration while the
+    total stays fixed. ``offsets`` is None when nothing moved, so callers can
+    keep the retimed/nominal plan untouched.
+    """
+    if probe is None or not cut_ahead or len(assets) < 2:
+        return effective_durations, None
+    if effective_durations is not None:
+        boundaries: list[float] = []
+        cursor = 0.0
+        for duration in effective_durations[:-1]:
+            cursor = round(cursor + duration, 3)
+            boundaries.append(cursor)
+    else:
+        boundaries = [asset.scene.end for asset in assets[:-1]]
+
+    shifted, offsets = _cut_ahead_boundaries(
+        boundaries,
+        total=total,
+        boundary_tones=boundary_tones,
+        snapped=snapped,
+        seed=seed,
+        max_shift=cut_ahead_max,
+    )
+    if not any(offset > 0 for offset in offsets):
+        return effective_durations, None
+
+    starts = [0.0] + shifted
+    ends = shifted + [total]
+    durations = [round(ends[i] - starts[i], 3) for i in range(len(assets))]
+    return durations, offsets
+
+
 def assemble_video_episode(
     assets: list[VideoAsset],
     audio_path: Path,
@@ -211,6 +364,10 @@ def assemble_video_episode(
     seed: int | None = None,
     narration_probe: bool = True,
     retime: bool = True,
+    cut_ahead: bool = True,
+    cut_ahead_max: float = _CUT_AHEAD_MAX,
+    grade: float = 0.0,
+    letterbox: bool = False,
     on_progress: ProgressCallback = None,
 ) -> AssemblyResult:
     if not assets:
@@ -238,6 +395,17 @@ def assemble_video_episode(
             probe, assets, retime=retime, total=nominal_total
         )
         boundary_tones = _boundary_tones(probe, assets, snapped=snapped)
+        effective_durations, cut_ahead_offsets = _apply_cut_ahead(
+            probe,
+            assets,
+            effective_durations=effective_durations,
+            boundary_tones=boundary_tones,
+            snapped=snapped,
+            cut_ahead=cut_ahead,
+            seed=seed,
+            total=nominal_total,
+            cut_ahead_max=cut_ahead_max,
+        )
         for index, asset in enumerate(assets, start=1):
             if on_progress:
                 on_progress(index, total, "rendering_clips")
@@ -252,6 +420,9 @@ def assemble_video_episode(
                 fps=fps,
                 quality=quality,
                 duration=duration,
+                grade=grade,
+                letterbox=letterbox,
+                grade_seed=seed + index if seed is not None else None,
             )
             clip_paths.append(clip_path)
             durations.append(duration)
@@ -285,6 +456,7 @@ def assemble_video_episode(
             boundary_tones=boundary_tones,
             transition_profiles=[profile.to_dict() for profile in transition_profiles],
             scene_durations=effective_durations,
+            cut_ahead_offsets=cut_ahead_offsets,
         )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -308,6 +480,10 @@ def assemble_image_episode(
     quality: QualityPreset = "standard",
     narration_probe: bool = True,
     retime: bool = True,
+    cut_ahead: bool = True,
+    cut_ahead_max: float = _CUT_AHEAD_MAX,
+    grade: float = 0.0,
+    letterbox: bool = False,
     on_progress: ProgressCallback = None,
 ) -> AssemblyResult:
     if not assets:
@@ -335,6 +511,17 @@ def assemble_image_episode(
             probe, assets, retime=retime, total=nominal_total
         )
         boundary_tones = _boundary_tones(probe, assets, snapped=snapped)
+        effective_durations, cut_ahead_offsets = _apply_cut_ahead(
+            probe,
+            assets,
+            effective_durations=effective_durations,
+            boundary_tones=boundary_tones,
+            snapped=snapped,
+            cut_ahead=cut_ahead,
+            seed=seed,
+            total=nominal_total,
+            cut_ahead_max=cut_ahead_max,
+        )
 
         if motion_profiles is None:
             emphases = None
@@ -381,6 +568,9 @@ def assemble_image_episode(
                 motion_profile=motion_profiles[index - 1],
                 quality=quality,
                 duration=duration,
+                grade=grade,
+                letterbox=letterbox,
+                grade_seed=seed + index if seed is not None else None,
             )
             clip_paths.append(clip_path)
             durations.append(duration)
@@ -415,6 +605,7 @@ def assemble_image_episode(
             boundary_tones=boundary_tones,
             transition_profiles=[profile.to_dict() for profile in transition_profiles],
             scene_durations=effective_durations,
+            cut_ahead_offsets=cut_ahead_offsets,
         )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)

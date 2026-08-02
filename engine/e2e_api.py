@@ -111,6 +111,21 @@ def ffprobe_codecs(path: Path) -> dict[str, str]:
     return codecs
 
 
+def ffprobe_dimensions(path: Path) -> tuple[int, int]:
+    ffprobe = shutil.which("ffprobe")
+    result = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", str(path)],
+        capture_output=True, text=True,
+    )
+    line = result.stdout.strip()
+    try:
+        width, height = line.split("x")
+        return int(width), int(height)
+    except ValueError:
+        return 0, 0
+
+
 def host_path(container_path: str) -> Path:
     return HOST_ROOT / container_path.removeprefix("/data/projects/")
 
@@ -190,6 +205,8 @@ def main() -> int:
         scene_durations = first.get("sceneDurations")
         check("result introspection: sceneDurations present",
               scene_durations is not None, str(scene_durations))
+        check("result introspection: cutAheadOffsets key present",
+              "cutAheadOffsets" in first, str(first.get("cutAheadOffsets")))
         if scene_durations:
             check("retime snapped boundary into pause", scene_durations[0] > 2.0,
                   str(scene_durations))
@@ -201,6 +218,26 @@ def main() -> int:
         check("output codecs h264+aac",
               codecs.get("video") == "h264" and codecs.get("audio") == "aac",
               str(codecs))
+
+    # 3b. post grade + letterbox through the jobs API
+    grade_payload = dict(
+        base_payload,
+        output_filename="e2e_grade.mp4",
+        grade=0.6,
+        letterbox=True,
+    )
+    started = post_json("/assemble/jobs", grade_payload)
+    grade_job = poll_job(started["jobId"])
+    check("grade job completed", grade_job["status"] == "completed",
+          grade_job.get("error") or grade_job.get("message"))
+    grade_result = grade_job.get("result") or {}
+    if grade_result.get("outputPath"):
+        grade_path = host_path(grade_result["outputPath"])
+        check("grade output exists", grade_path.exists() and grade_path.stat().st_size > 1000,
+              str(grade_path))
+        width, height = ffprobe_dimensions(grade_path)
+        check("letterbox frame is 25% taller",
+              (width, height) == (1280, 900), f"{width}x{height}")
 
     # 4. upload endpoint (multipart) exercises Form fields incl. narration_probe/retime
     boundary = "----snow-e2e-" + uuid.uuid4().hex

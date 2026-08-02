@@ -10,6 +10,7 @@ from helpers import (
     build_scenes,
     ffmpeg_available,
     ffprobe_codecs,
+    ffprobe_dimensions,
     file_md5,
     make_narration_wav,
     write_png,
@@ -36,6 +37,12 @@ def _video_assets(durations: list[float], source):
 @pytest.fixture()
 def narration(tmp_path):
     return make_narration_wav(tmp_path / "narration.wav", 4.0, quiet=[(1.0, 1.5), (2.5, 3.0)])
+
+
+@pytest.fixture()
+def beat_narration(tmp_path):
+    """Speech that turns back on exactly at 1.0s — a hard onset on the cut."""
+    return make_narration_wav(tmp_path / "beat.wav", 2.0, quiet=[(0.85, 1.0)])
 
 
 def _render_image(assets, narration_path, tmp_path, name, **kwargs):
@@ -162,5 +169,155 @@ def test_video_episode_render(narration, tmp_path):
         assert codecs.get("audio") == "aac"
         assert result.scene_count == 2
         assert len(result.transition_profiles) == 1
+    finally:
+        cleanup_temp_dir(result.temp_dir)
+
+
+def test_cut_ahead_leads_beat_boundary(beat_narration, tmp_path):
+    assets = _image_assets([1.0, 1.0], tmp_path)
+    output, result = _render_image(
+        assets,
+        beat_narration,
+        tmp_path,
+        "lead.mp4",
+        motion="auto",
+        transition="auto",
+        retime=False,
+        seed=11,
+    )
+    try:
+        assert output.exists()
+        assert result.cut_ahead_offsets is not None
+        assert len(result.cut_ahead_offsets) == 1
+        assert result.cut_ahead_offsets[0] > 0
+        assert result.scene_durations is not None
+        assert sum(result.scene_durations) == pytest.approx(2.0)
+        assert result.scene_durations[0] < 1.0
+    finally:
+        cleanup_temp_dir(result.temp_dir)
+
+
+def test_cut_ahead_disabled(beat_narration, tmp_path):
+    assets = _image_assets([1.0, 1.0], tmp_path)
+    output, result = _render_image(
+        assets,
+        beat_narration,
+        tmp_path,
+        "nolead.mp4",
+        motion="auto",
+        transition="auto",
+        retime=False,
+        cut_ahead=False,
+        seed=11,
+    )
+    try:
+        assert output.exists()
+        assert result.cut_ahead_offsets is None
+    finally:
+        cleanup_temp_dir(result.temp_dir)
+
+
+def test_cut_ahead_deterministic(beat_narration, tmp_path):
+    assets = _image_assets([1.0, 1.0], tmp_path)
+    first, first_result = _render_image(
+        assets,
+        beat_narration,
+        tmp_path,
+        "lead_a.mp4",
+        motion="auto",
+        transition="auto",
+        retime=False,
+        seed=11,
+    )
+    second, second_result = _render_image(
+        assets,
+        beat_narration,
+        tmp_path,
+        "lead_b.mp4",
+        motion="auto",
+        transition="auto",
+        retime=False,
+        seed=11,
+    )
+    try:
+        assert file_md5(first) == file_md5(second)
+        assert first_result.cut_ahead_offsets == second_result.cut_ahead_offsets
+    finally:
+        cleanup_temp_dir(first_result.temp_dir)
+        cleanup_temp_dir(second_result.temp_dir)
+
+
+def test_grade_renders_and_changes_output(narration, tmp_path):
+    assets = _image_assets([1.0, 1.0], tmp_path)
+    plain, plain_result = _render_image(
+        assets, narration, tmp_path, "plain_grade.mp4", motion="none", transition="none", seed=13
+    )
+    graded, graded_result = _render_image(
+        assets,
+        narration,
+        tmp_path,
+        "graded.mp4",
+        motion="none",
+        transition="none",
+        seed=13,
+        grade=0.6,
+    )
+    try:
+        assert graded.exists() and graded.stat().st_size > 1000
+        codecs = ffprobe_codecs(graded)
+        assert codecs.get("video") == "h264"
+        assert codecs.get("audio") == "aac"
+        assert file_md5(plain) != file_md5(graded)
+    finally:
+        cleanup_temp_dir(plain_result.temp_dir)
+        cleanup_temp_dir(graded_result.temp_dir)
+
+
+def test_grade_deterministic(narration, tmp_path):
+    assets = _image_assets([1.2, 1.2], tmp_path)
+    first, first_result = _render_image(
+        assets,
+        narration,
+        tmp_path,
+        "grade_a.mp4",
+        motion="none",
+        transition="none",
+        seed=5,
+        grade=0.8,
+    )
+    second, second_result = _render_image(
+        assets,
+        narration,
+        tmp_path,
+        "grade_b.mp4",
+        motion="none",
+        transition="none",
+        seed=5,
+        grade=0.8,
+    )
+    try:
+        assert file_md5(first) == file_md5(second)
+    finally:
+        cleanup_temp_dir(first_result.temp_dir)
+        cleanup_temp_dir(second_result.temp_dir)
+
+
+def test_letterbox_grows_frame_height(narration, tmp_path):
+    assets = _image_assets([1.0, 1.0], tmp_path)
+    output, result = _render_image(
+        assets,
+        narration,
+        tmp_path,
+        "letterbox.mp4",
+        motion="none",
+        transition="none",
+        seed=13,
+        grade=0.0,
+        letterbox=True,
+    )
+    try:
+        width, height = ffprobe_dimensions(output)
+        assert width == 320
+        assert height > 180
     finally:
         cleanup_temp_dir(result.temp_dir)

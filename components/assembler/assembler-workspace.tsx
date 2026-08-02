@@ -25,8 +25,10 @@ import { useOperationTimer } from "@/hooks/use-operation-timer";
 import { elapsedSuffix } from "@/lib/format-elapsed";
 import { isAbortError } from "@/lib/assembler/engine-errors";
 import {
+  formatCutAheadLabel,
   formatCutLabel,
   formatDuration,
+  formatGradeLabel,
   formatMoveLabel,
   formatPhase,
 } from "@/lib/assembler/labels";
@@ -92,6 +94,10 @@ function createSettingsForWorkflow(workflow: WorkflowMode): ProjectAssemblySetti
       motionIntensity: 1.0,
       narrationProbe: true,
       retime: true,
+      cutAhead: true,
+      cutAheadMax: 0.35,
+      grade: 0.0,
+      letterbox: false,
       transition: "none",
       transitionDuration: 0.4,
       quality: "standard",
@@ -348,6 +354,10 @@ export function AssemblerWorkspace() {
       formData.append("motion_intensity", String(settings.motionIntensity));
       formData.append("narration_probe", String(settings.narrationProbe));
       formData.append("retime", String(settings.retime));
+      formData.append("cut_ahead", String(settings.cutAhead));
+      formData.append("cut_ahead_max", String(settings.cutAheadMax));
+      formData.append("grade", String(settings.grade));
+      formData.append("letterbox", String(settings.letterbox));
       if (settings.seed !== undefined) {
         formData.append("seed", String(settings.seed));
       }
@@ -924,6 +934,80 @@ export function AssemblerWorkspace() {
                 </p>
               </div>
             </div>
+            <div className="flex items-start gap-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+              <input
+                id="cutAhead"
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-input"
+                checked={settings.narrationProbe && settings.cutAhead}
+                disabled={!settings.narrationProbe}
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    cutAhead: event.target.checked,
+                    presetId: undefined,
+                  }))
+                }
+              />
+              <div className="space-y-1">
+                <Label htmlFor="cutAhead" className="font-normal">
+                  Lead cuts into beats
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Push beat cuts a beat early (L-cut) so the next image appears just before its line
+                  lands.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+              <input
+                id="letterbox"
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-input"
+                checked={settings.letterbox}
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    letterbox: event.target.checked,
+                    presetId: undefined,
+                  }))
+                }
+              />
+              <div className="space-y-1">
+                <Label htmlFor="letterbox" className="font-normal">
+                  Letterbox
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Add cinema bars on top and bottom of every scene.
+                </p>
+              </div>
+            </div>
+            <div className="space-y-2 rounded-md border border-white/10 bg-secondary/20 p-3">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="grade" className="font-normal">
+                  Film grade
+                </Label>
+                <Badge variant="secondary">{formatGradeLabel(settings.grade)}</Badge>
+              </div>
+              <input
+                id="grade"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.grade}
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    grade: Number(event.target.value),
+                    presetId: undefined,
+                  }))
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                Vignette, film grain and a contrast lift for a filmed look.
+              </p>
+            </div>
             <div className="space-y-2">
               <Label htmlFor="fps">FPS</Label>
               <Input
@@ -1165,6 +1249,17 @@ export function AssemblerWorkspace() {
                       {assembly.sceneDurations
                         .map((duration, index) => `scene ${index + 1} ${duration.toFixed(1)}s`)
                         .join(" · ")}
+                    </p>
+                  ) : null}
+                  {assembly.cutAheadOffsets ? (
+                    <p className="text-xs text-muted-foreground">
+                      Leads:{" "}
+                      {assembly.cutAheadOffsets
+                        .map((offset, index) =>
+                          offset > 0 ? `cut ${index + 1} ${formatCutAheadLabel(offset)}` : null,
+                        )
+                        .filter(Boolean)
+                        .join(" · ") || "on the line"}
                     </p>
                   ) : null}
                 </div>

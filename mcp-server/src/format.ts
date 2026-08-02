@@ -31,16 +31,30 @@ export function summarizeValidation(result: ValidationResult, projectDir: string
 }
 
 export function summarizeAssembly(
-  result: { sceneCount: number; totalDuration: number; outputPath: string },
+  result: {
+    sceneCount: number;
+    totalDuration: number;
+    outputPath: string;
+    cutAheadOffsets?: number[] | null;
+  },
   projectDir: string,
 ): string {
-  return [
+  const lines = [
     `## Episode assembled`,
     `- Project: \`${projectDir}\``,
     `- Scenes rendered: **${result.sceneCount}**`,
     `- Timeline duration: **${formatDuration(result.totalDuration)}**`,
     `- Output: \`${result.outputPath}\``,
-  ].join("\n");
+  ];
+
+  const leads = (result.cutAheadOffsets ?? [])
+    .map((offset, index) => (offset > 0 ? `cut ${index + 1} lead ${offset.toFixed(2)}s` : null))
+    .filter((entry): entry is string => Boolean(entry));
+  if (leads.length > 0) {
+    lines.push(`- L-cuts: **${leads.join(", ")}**`);
+  }
+
+  return lines.join("\n");
 }
 
 export function previewMatchedScenes(scenes: SceneMatchSummary[], limit = 5): string {
