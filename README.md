@@ -1,119 +1,99 @@
 # Snow Assembler
 
-Open-source FFmpeg assembler for **timestamp-synced video episodes** — batch stills or per-scene video clips, matched to any timeline JSON.
+Open-source FFmpeg engine & UI for **timestamp-synced video episodes** — turning batch 2D stills or video clips into high-retention, YouTube-ready video episodes synced to voiceover narration timelines.
 
-**Workflows:** image slideshow (still images + narration) and video clips (trim + concat + mux). Supports crossfades, Ken Burns, quality presets, async jobs with progress, and optional SRT captions.
+---
 
-## Quick start
+## ⚡ Quick Selection Guide (Human & AI Agent Cheat Sheet)
 
-```bash
-npm install --ignore-scripts   # use if your path contains special chars like &
-npm run db:generate            # only if you skipped postinstall
-cp .env.example .env
-npm run engine:up              # FFmpeg engine on :8001
-npm run dev                    # UI on :3000 (or :3001 if transcriber uses :3000)
-```
+To prevent videos from looking like flat synthetic AI slideshows ("AI Flop"), **Snow Assembler** uses procedural camera moves, beat-aware L-cut timing, post-color grading, film grain, and broadcast audio sweetening.
 
-Open [http://localhost:3000/assembler](http://localhost:3000/assembler) (or `:3001`).
+### Which Preset to Choose for Which Result?
 
-## Environment
+| Desired Style / Goal | Recommended Preset | Key Settings | What it Does (Anti-AI Flop Magic) |
+|:---|:---|:---|:---|
+| 🚀 **High-Retention Mastermind / POV** *(Recommended)* | `slideshow-aggressive` | `motion: auto`, `transition: auto`, `grade: 0.4`, `sweeten_audio: true`, `cut_ahead: true`, `fps: 60` | **Fast, punchy & human-edited.** Snappy L-cuts 0.2s before narration lands, camera holds → moves → settles on emphasized words, seeded film grain + contrast lift, 60 FPS ultra-smooth playback. |
+| 🎬 **Cinematic Suspense / Dark Film Trailer** | `slideshow-cinematic` | `motion: ken_burns`, `transition: fade_black`, `grade: 0.6`, `letterbox: true`, `quality: high` | **Film-trailer aesthetic.** 2.39:1 cinema black bars, dark vignette, heavy film grain, dramatic fade-to-black scene cuts. |
+| 🎙️ **Documentary & Historical Explainer** | `slideshow-natural` | `motion: auto`, `transition: crossfade`, `grade: 0.3`, `sweeten_audio: true` | **Smooth & organic.** Natural camera panning, subtle crossfades, gentle color warm-up, broadcast audio mastering. |
+| ⚡ **Fast Draft Preview (5-Second Check)** | `draft-preview` | `motion: none`, `transition: none`, `quality: draft`, `fps: 24` | **Ultra-fast encode.** Hard cuts without filters to quickly verify narration sync before final 60 FPS render. |
 
-```env
-ASSEMBLER_ENGINE_URL=http://localhost:8001
-PROJECT_DATA_DIR=D:/Videos                    # mounted as /data/projects in Docker
-NEXT_PUBLIC_PROJECT_DATA_ROOT=D:/Videos       # UI path mapping hint
-ASSEMBLER_OUTPUT_HOST_DIR=./output            # writable fallback when project dir is read-only
-```
+---
 
-## Episode folder layout
-
-### Image slideshow
-
-```
-my-episode/
-├── timeline.json          # timeline[] or scenes[] with start/end per scene
-├── images/
-│   ├── SCENE_01.png
-│   └── ...
-└── narration.m4a
-```
-
-### Video clips
-
-```
-my-episode/
-├── scenes.json            # Snow-transcriber export or custom timeline
-├── clips/                 # also: videos/, scenes/, episode/
-│   ├── SCENE_01.mp4
-│   └── ...
-└── narration.m4a
-```
-
-## What the engine does
-
-1. Parses timeline JSON (`timeline[]` or Snow-transcriber `scenes[]`)
-2. Matches assets by sequential (`SCENE_01`) or timestamp prefix (`0000_`)
-3. Renders each scene clip (still → video, or trim existing clip)
-4. Concatenates with optional transitions (crossfade, fade-to-black, wipe, slide)
-5. Muxes narration audio; optionally exports `.srt` captions
-6. Optional per-scene overlays: B-roll picture-in-picture inserts and lower-third titles
-7. Optional audio sweetening: duck a music bed under narration and master to −14 LUFS
-
-Docker path mapping:
-
-```
-D:/Videos/my-channel/episode-01  →  /data/projects/my-channel/episode-01
-```
-
-## Transitions & presets
-
-| Preset               | Motion        | Transition    | Quality      |
-| -------------------- | ------------- | ------------- | ------------ |
-| slideshow-static     | none          | hard cut      | standard     |
-| slideshow-ken-burns  | Ken Burns     | crossfade     | standard     |
-| slideshow-cinematic  | Ken Burns     | fade to black | high         |
-| slideshow-natural    | auto (varied) | auto (mixed)  | standard     |
-| slideshow-aggressive | auto (varied) | auto (mixed)  | high         |
-| video-clips-standard | —             | hard cut      | standard     |
-| video-clips-smooth   | —             | crossfade     | standard     |
-| draft-preview        | none          | hard cut      | draft (fast) |
-
-Variety modes (`motion: auto`, `transition: auto`) generate seeded per-scene camera moves and mixed cuts so output reads as hand-edited. When narration is supplied, the engine also probes its loudness: each camera move **holds → moves → settles** onto the scene's emphasized word, cut types are biased toward hard cuts/wipes on beats and dissolves on breaths, and scene cuts are **snapped into narration pauses** (cut on the breath) so edits never land mid-word. **Cut-ahead pacing** pushes beat cuts a beat early (L-cut) so the next image appears just before its line lands. All of it degrades gracefully if the audio can't be decoded, and same seed + same inputs → byte-identical MP4.
-
-On top of the edit, optional finishing makes it read as filmed, not synthetic: a seeded **post grade** (`grade` 0–1: contrast lift, vignette, film grain; `letterbox` cinema bars), **B-roll picture-in-picture** inserts from leftover images, **lower-third titles** from each scene's label, and **audio sweetening** (`sweeten_audio`: a procedural music bed — or your own `music_path` file — ducked under the narration and mastered to −14 LUFS / −1.5 TP). See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
-
-## Scene JSON formats
-
-| Source               | Example file                  | Key fields                          |
-| -------------------- | ----------------------------- | ----------------------------------- |
-| **Timeline**         | `timeline.json`               | `timeline[].start_time`, `end_time` |
-| **Snow-transcriber** | `snow-transcriber-agent.json` | `scenes[].start`, `end`, `id`       |
-
-## MCP (AI agents)
+## 🚀 Engine Setup & Launch
 
 ```bash
-npm run mcp:install && npm run mcp:build
+cd "D:/SnowDev/Videos/Youtube/CRAVE & CONQUER/Snow-assembler"
+npm run engine:up              # Start FFmpeg Python Engine container on :8001
+npm run dev                    # Start Next.js Web UI on :3000 (or :3001)
 ```
 
-Tools: `snow_assembler_engine_health`, `snow_assembler_validate_project`, `snow_assembler_assemble_images`
+- **Engine Health Endpoint**: `http://localhost:8001/health`
+- **Web UI URL**: `http://localhost:3000/assembler`
+- **Async Job Launch Endpoint**: `POST http://localhost:8001/assemble/jobs`
+- **Job Status Polling Endpoint**: `GET http://localhost:8001/assemble/jobs/{job_id}`
 
-See [mcp-server/MCP_SETUP.md](mcp-server/MCP_SETUP.md).
+---
 
-## Roadmap
+## 📁 Episode Workspace Layout
 
-- [x] Image assembly with transitions
-- [x] Video clip trimming with transitions
-- [x] Async jobs + progress polling
-- [x] Quality presets (draft / standard / high)
-- [x] SRT caption export
-- [x] Scene range (partial renders)
-- [x] Narration-aware edits (motion emphasis, beat cuts, pause retiming, L-cut pacing)
-- [x] Post grade + letterbox
-- [x] B-roll picture-in-picture + lower-third titles
-- [x] Audio sweetening (ducked music bed, loudnorm master)
-- [ ] Upload-mode job polling
-- [ ] Preset import/export
+```
+episodes/ep01-framed-mastermind/
+├── snow-transcriber-agent.json  # Timeline file (contains scene array with start/end timestamps)
+├── narration.m4a                # Narration audio file
+└── images/                      # Scene image assets
+    ├── 001_...jpg
+    ├── 002_...jpg
+    └── ... (1:1 matching against snow-transcriber-agent.json)
+```
 
-## License
+---
 
-MIT — clone it, fork it, use it for any channel.
+## ⚙️ Engine Rendering Parameters (API & MCP)
+
+| Parameter | Type | Default | Description |
+|:---|:---|:---|:---|
+| `project_dir` | string | *required* | Path to episode workspace (e.g. `/data/projects/In your Shoes/episodes/ep01-framed-mastermind`) |
+| `preset_id` | string | `"slideshow-aggressive"` | Preset selector (`slideshow-aggressive`, `slideshow-cinematic`, `slideshow-natural`) |
+| `fps` | int | `60` | Frame rate (24, 30, or 60 FPS) |
+| `grade` | float | `0.4` | Color grading strength (0.0 to 1.0) — adds contrast lift, vignette, and seeded film grain |
+| `letterbox` | bool | `false` | Adds 2.39:1 cinematic top/bottom black bars |
+| `cut_ahead` | bool | `true` | Snaps image cuts 0.15s ahead of narration lines (human L-cut editing effect) |
+| `sweeten_audio` | bool | `true` | Masters narration audio with EQ, compression, and −14 LUFS loudness normalization |
+| `export_captions` | bool | `true` | Exports matching synced `.srt` subtitle file automatically |
+
+---
+
+## 🤖 MCP Tool Interface (For AI Agents)
+
+Build MCP server once:
+```bash
+npm run mcp:build
+```
+
+**MCP Tools Available**:
+- `snow_assembler_engine_health`: Verify engine container status on `:8001`.
+- `snow_assembler_validate_project`: Perform pre-flight asset matching (0 missing scenes required).
+- `snow_assembler_assemble_images`: Trigger image slideshow assembly.
+
+---
+
+## 🧹 Clip Caching & Cache Purging (`.cache-clips`)
+
+Snow Assembler automatically caches rendered clip fragments inside the episode directory at `./episodes/<slug>/.cache-clips/` to speed up re-renders.
+
+> [!WARNING]
+> **Important Cache Invalidation Rule for AI Agents & Developers:**
+> If you modify image files in `images/` or change scene mapping keys (`match_key`) in `snow-transcriber-agent.json` after an initial render, **Snow Assembler will silently re-use old cached clip fragments** from `.cache-clips`, causing re-rendered MP4s to display old imagery.
+> 
+> **To force a 100% fresh uncached render:**
+> Always delete the `.cache-clips` folder before re-assembling:
+> ```bash
+> rm -rf "./episodes/<slug>/.cache-clips"
+> ```
+
+---
+
+## 📄 License
+
+MIT — Clone, customize, and build high-quality YouTube episodes.
+
